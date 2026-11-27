@@ -422,6 +422,11 @@ export default function App() {
                 已用 {Math.max(0, Math.round((clock - startedAt) / 1000))} 秒
               </span>
             )}
+            {!running && (
+              <button className="cancel" onClick={() => setStages([])} title="收起结果">
+                收起
+              </button>
+            )}
             {running && runningKind === "scan" && (
               <button
                 className="cancel"
@@ -436,24 +441,33 @@ export default function App() {
             )}
           </div>
 
-          {/* 扫描：总文件数事先未知 → 不定长滚动条；发现：按阶段算百分比 */}
-          <div className={`bar ${expectedStages > 0 ? "determinate" : "indeterminate"}`}>
-            <div
-              className="bar-fill"
-              style={
-                expectedStages > 0
-                  ? {
-                      width: `${Math.min(
-                        100,
-                        (stages.filter((s) => s.finished && s.stage !== "done").length /
-                          expectedStages) *
+          {/* 进度条三态：
+              · 运行中 + 目录扫描 → 总文件数未知，不定长滚动
+              · 运行中 + 发现      → 按已完成阶段算百分比
+              · 已完成              → 静态满条（绿色），不带动画 */}
+          {running ? (
+            <div className={`bar ${expectedStages > 0 ? "determinate" : "indeterminate"}`}>
+              <div
+                className="bar-fill"
+                style={
+                  expectedStages > 0
+                    ? {
+                        width: `${Math.min(
                           100,
-                      )}%`,
-                    }
-                  : undefined
-              }
-            />
-          </div>
+                          (stages.filter((x) => x.finished && x.stage !== "done").length /
+                            expectedStages) *
+                            100,
+                        )}%`,
+                      }
+                    : undefined
+                }
+              />
+            </div>
+          ) : (
+            <div className="bar complete">
+              <div className="bar-fill" style={{ width: "100%" }} />
+            </div>
+          )}
 
           {stages.map((s) => (
             <div key={s.stage} className={`stage ${s.finished ? "done" : "active"}`}>

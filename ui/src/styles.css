@@ -367,6 +367,14 @@ input:focus {
   width: 35%;
   animation: bar-slide 1.1s ease-in-out infinite;
 }
+/* 完成态：静态满条，颜色转绿；动画只属于 indeterminate，绝不能漏到这里 */
+.bar.complete .bar-fill {
+  position: static;
+  width: 100%;
+  background: var(--ok);
+  animation: none;
+  transition: none;
+}
 @keyframes bar-slide {
   0% {
     left: -35%;
