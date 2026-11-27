@@ -18,6 +18,7 @@ use toolkit_core::model::{ReviewState, Tool, ToolSummary};
 use toolkit_core::query::{self, SearchQuery};
 use toolkit_platform::portable::{exe_dir, DataDir};
 use toolkit_store::Store;
+use toolkit_ai as ai;
 
 struct App {
     store: Arc<Store>,
@@ -575,6 +576,216 @@ fn cancel_scan(app: State<App>) -> R<bool> {
     }
 }
 
+
+// ── 文档（M3b）────────────────────────────────────────────────────────────
+
+#[derive(Serialize)]
+struct DocSummary {
+    id: i64,
+    title: String,
+    kind: String,
+    has_text: bool,
+    bytes: i64,
+}
+
+#[tauri::command]
+fn tool_docs(app: State<App>, tool_id: i64) -> R<Vec<DocSummary>> {
+    let rows = app.store.list_docs(Some(tool_id), 100).map_err(err)?;
+    Ok(rows
+        .into_iter()
+        .map(|d| DocSummary {
+            has_text: app.store.read_doc_text(d.id).is_some(),
+            id: d.id,
+            title: d.title,
+            kind: d.kind,
+            bytes: d.bytes.unwrap_or(0),
+        })
+        .collect())
+}
+
+#[derive(Serialize)]
+struct DocText {
+    text: String,
+    total_lines: usize,
+    truncated: bool,
+    has_text: bool,
+}
+
+/// 预览正文：最多返回 400 行，避免把几十 MB 的手册塞进 WebView
+#[tauri::command]
+fn doc_text(app: State<App>, doc_id: i64) -> R<DocText> {
+    match app.store.read_doc_text(doc_id) {
+        Some(text) => {
+            let total = text.lines().count();
+            let limit = 400;
+            let shown: String = text
+                .lines()
+                .take(limit)
+                .collect::<Vec<_>>()
+                .join("\n");
+            Ok(DocText {
+                truncated: total > limit,
+                total_lines: total,
+                has_text: true,
+                text: shown,
+            })
+        }
+        None => Ok(DocText {
+            text: String::new(),
+            total_lines: 0,
+            truncated: false,
+            has_text: false,
+        }),
+    }
+}
+
+#[tauri::command]
+fn doc_open(app: State<App>, doc_id: i64) -> R<()> {
+    let d = app
+        .store
+        .get_doc(doc_id)
+        .map_err(err)?
+        .ok_or_else(|| format!("文档 #{doc_id} 不存在"))?;
+    if d.uri.starts_with("help://") {
+        return Err("这是抓取的 --help 文本，直接看预览即可".to_string());
+    }
+    std::process::Command::new("cmd")
+        .args(["/c", "start", "", &d.uri])
+        .spawn()
+        .map_err(|e| format!("打开失败: {e}"))?;
+    Ok(())
+}
+
+/// 为一个工具建立文档索引（面板上的"建立索引"按钮）
+#[tauri::command]
+fn doc_index_tool(app: State<App>, tool_id: i64) -> R<String> {
+    let tool = app
+        .store
+        .get(tool_id)
+        .map_err(err)?
+        .ok_or_else(|| format!("工具 #{tool_id} 不存在"))?;
+    let data_root = app.store.data_root().map_err(err)?;
+    let st = toolkit_discover::docs::index_tool_docs(&app.store, &data_root, &tool, false)
+        .map_err(err)?;
+    // 顺便抓一次 --help（CLI 工具最有用）
+    let help = toolkit_discover::docs::index_help_text(&app.store, &data_root, &tool)
+        .map_err(err)?;
+    Ok(format!(
+        "索引 {} 篇（可全文检索 {} 篇）{}",
+        st.indexed,
+        st.text_docs,
+        if help.is_some() { "，已抓取 --help" } else { "" }
+    ))
+}
+
+// ── AI（M4b）──────────────────────────────────────────────────────────────
+
+#[derive(Serialize)]
+struct AiState {
+    configured: bool,
+    model: String,
+    base_url: String,
+    tokens_today: i64,
+    daily_budget: i64,
+    cache_entries: i64,
+}
+
+#[tauri::command]
+fn ai_state(app: State<App>) -> R<AiState> {
+    let st = ai::status(&app.store).map_err(err)?;
+    Ok(AiState {
+        configured: st.configured,
+        model: st.model,
+        base_url: st.base_url,
+        tokens_today: st.tokens_today,
+        daily_budget: st.daily_budget,
+        cache_entries: st.cache_entries,
+    })
+}
+
+#[derive(Serialize)]
+struct DescribeReply {
+    desc: String,
+    tags: Vec<String>,
+    category: Option<String>,
+    degraded: bool,
+}
+
+/// 生成描述草稿（只读，不写库）
+#[tauri::command]
+fn ai_describe(app: State<App>, tool_id: i64) -> R<DescribeReply> {
+    let cfg = ai::load_config(&app.store).map_err(err)?;
+    let tool = app
+        .store
+        .get(tool_id)
+        .map_err(err)?
+        .ok_or_else(|| format!("工具 #{tool_id} 不存在"))?;
+    let excerpt = app
+        .store
+        .list_docs(Some(tool_id), 20)
+        .map_err(err)?
+        .into_iter()
+        .find(|d| d.kind == "readme" || d.kind == "manual")
+        .and_then(|d| app.store.read_doc_text(d.id));
+    let draft = ai::tasks::describe(&app.store, &cfg, &tool, excerpt.as_deref()).map_err(err)?;
+    Ok(DescribeReply {
+        desc: draft.desc_short,
+        tags: draft.tags,
+        category: draft.category,
+        degraded: draft.degraded,
+    })
+}
+
+/// 采纳 AI 描述（用户点了"采用"才会走到这里）
+#[tauri::command]
+fn ai_apply_description(app: State<App>, tool_id: i64, desc: String) -> R<()> {
+    let mut tool = app
+        .store
+        .get(tool_id)
+        .map_err(err)?
+        .ok_or_else(|| format!("工具 #{tool_id} 不存在"))?;
+    tool.desc_short = Some(desc);
+    tool.desc_src = Some("ai".to_string());
+    app.store.upsert_one(tool).map_err(err)?;
+    Ok(())
+}
+
+#[derive(Serialize)]
+struct AskCitation {
+    doc_id: i64,
+    tool_name: String,
+    title: String,
+    kind: String,
+}
+
+#[derive(Serialize)]
+struct AskReply {
+    text: String,
+    citations: Vec<AskCitation>,
+    cached: bool,
+}
+
+#[tauri::command]
+fn ai_ask(app: State<App>, question: String, top_k: usize) -> R<AskReply> {
+    let cfg = ai::load_config(&app.store).map_err(err)?;
+    let data_root = app.store.data_root().map_err(err)?;
+    let ans = ai::tasks::ask(&app.store, &cfg, &data_root, &question, top_k).map_err(err)?;
+    Ok(AskReply {
+        text: ans.text,
+        cached: ans.cached,
+        citations: ans
+            .citations
+            .into_iter()
+            .map(|h| AskCitation {
+                doc_id: h.doc_id,
+                tool_name: h.tool_name,
+                title: h.title,
+                kind: h.kind,
+            })
+            .collect(),
+    })
+}
+
 fn to_summary(t: Tool) -> ToolSummary {
     ToolSummary {
         id: t.id.unwrap_or(0),
@@ -618,7 +829,15 @@ fn main() {
             launch_tool,
             start_discover,
             start_scan,
-            cancel_scan
+            cancel_scan,
+            tool_docs,
+            doc_text,
+            doc_open,
+            doc_index_tool,
+            ai_state,
+            ai_describe,
+            ai_apply_description,
+            ai_ask
         ])
         .run(tauri::generate_context!())
         .expect("Tauri 启动失败");

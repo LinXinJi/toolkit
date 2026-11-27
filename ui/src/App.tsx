@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import { listen } from "@tauri-apps/api/event";
+import DocTab from "./DocTab";
+import AiTab from "./AiTab";
 import {
   api,
   humanBytes,
@@ -116,6 +118,10 @@ export default function App() {
   const [detail, setDetail] = useState<Tool | null>(null);
   const [notice, setNotice] = useState("");
   const [launchInfo, setLaunchInfo] = useState<LaunchReport | null>(null);
+  /** 详情区页签：详情 / 文档 / AI */
+  const [detailTab, setDetailTab] = useState<"info" | "docs" | "ai">("info");
+  /** 从 AI 引用跳转到某个文档时用 */
+  const [focusDocId, setFocusDocId] = useState<number | null>(null);
   const [stages, setStages] = useState<Progress[]>([]);
   const [running, setRunning] = useState(false);
   /** 正在跑什么：scan = 目录扫描（进度未知），discover = 分阶段（进度可算） */
@@ -237,6 +243,8 @@ export default function App() {
     }
     let cancelled = false;
     setLaunchInfo(null);
+    setDetailTab("info");
+    setFocusDocId(null);
     void api
       .detail(selected)
       .then((d) => {
@@ -647,60 +655,100 @@ export default function App() {
               <h2>{detail.name}</h2>
               <div className="sub mono">{detail.path ?? "（无本地路径）"}</div>
 
-              <dl className="kv">
-                <dt>类型</dt>
-                <dd>
-                  {KIND_LABEL[detail.kind]}（{detail.kind}）
-                </dd>
-                <dt>版本</dt>
-                <dd>
-                  {detail.version ?? "–"}
-                  {detail.version_src ? ` · 来源 ${detail.version_src}` : ""}
-                </dd>
-                <dt>架构</dt>
-                <dd>
-                  {detail.arch ?? "–"} / {detail.subsystem ?? "–"}
-                </dd>
-                <dt>厂商</dt>
-                <dd>{detail.vendor ?? "–"}</dd>
-                <dt>描述</dt>
-                <dd>{detail.desc_short ?? "–"}</dd>
-                <dt>来源</dt>
-                <dd>{detail.source ?? "–"}</dd>
-                <dt>确认状态</dt>
-                <dd>{detail.review_state}</dd>
-                <dt>尺寸</dt>
-                <dd>{detail.size_bytes ? humanBytes(detail.size_bytes) : "–"}</dd>
-                <dt>指纹</dt>
-                <dd className="mono">{detail.head_hash ?? "–"}</dd>
-              </dl>
-
-              {launchInfo && <div className="cmd">{launchInfo.command_line}</div>}
-
-              <div className="actions">
-                <button onClick={() => void doLaunch(false)}>只看命令</button>
-                <button className="primary" onClick={() => void doLaunch(true)}>
-                  执行
-                </button>
-                {detail.review_state === "pending" && (
-                  <>
-                    <button onClick={() => void doReview("accept")}>确认入库</button>
-                    <button onClick={() => void doReview("reject")}>丢弃</button>
-                  </>
-                )}
-                {detail.review_state === "rejected" && (
-                  <button onClick={() => void doReview("pending")}>恢复为待确认</button>
-                )}
+              <div className="tabs">
+                {(["info", "docs", "ai"] as const).map((t) => (
+                  <div
+                    key={t}
+                    className={`tab ${detailTab === t ? "active" : ""}`}
+                    onClick={() => setDetailTab(t)}
+                  >
+                    {t === "info" ? "详情" : t === "docs" ? "文档" : "AI"}
+                  </div>
+                ))}
               </div>
-              <div className="hint">
-                Enter 预览命令 · Ctrl+Enter 直接执行 · 双击列表项执行
-                <br />
-                执行前这里会显示完整命令行，你不会被“点一下就跑了什么”。
-              </div>
+
+              {detailTab === "info" && (
+                <>
+                  <dl className="kv">
+                    <dt>类型</dt>
+                    <dd>
+                      {KIND_LABEL[detail.kind]}（{detail.kind}）
+                    </dd>
+                    <dt>版本</dt>
+                    <dd>
+                      {detail.version ?? "–"}
+                      {detail.version_src ? ` · 来源 ${detail.version_src}` : ""}
+                    </dd>
+                    <dt>架构</dt>
+                    <dd>
+                      {detail.arch ?? "–"} / {detail.subsystem ?? "–"}
+                    </dd>
+                    <dt>厂商</dt>
+                    <dd>{detail.vendor ?? "–"}</dd>
+                    <dt>描述</dt>
+                    <dd>
+                      {detail.desc_short ?? "–"}
+                      {detail.desc_src ? ` · 来源 ${detail.desc_src}` : ""}
+                    </dd>
+                    <dt>来源</dt>
+                    <dd>{detail.source ?? "–"}</dd>
+                    <dt>确认状态</dt>
+                    <dd>{detail.review_state}</dd>
+                    <dt>尺寸</dt>
+                    <dd>{detail.size_bytes ? humanBytes(detail.size_bytes) : "–"}</dd>
+                    <dt>指纹</dt>
+                    <dd className="mono">{detail.head_hash ?? "–"}</dd>
+                  </dl>
+
+                  {launchInfo && <div className="cmd">{launchInfo.command_line}</div>}
+
+                  <div className="actions">
+                    <button onClick={() => void doLaunch(false)}>只看命令</button>
+                    <button className="primary" onClick={() => void doLaunch(true)}>
+                      执行
+                    </button>
+                    {detail.review_state === "pending" && (
+                      <>
+                        <button onClick={() => void doReview("accept")}>确认入库</button>
+                        <button onClick={() => void doReview("reject")}>丢弃</button>
+                      </>
+                    )}
+                    {detail.review_state === "rejected" && (
+                      <button onClick={() => void doReview("pending")}>恢复为待确认</button>
+                    )}
+                  </div>
+                  <div className="hint">
+                    Enter 预览命令 · Ctrl+Enter 直接执行 · 双击列表项执行
+                    <br />
+                    执行前这里会显示完整命令行，你不会被“点一下就跑了什么”。
+                  </div>
+                </>
+              )}
+
+              {detailTab === "docs" && detail.id != null && (
+                <DocTab toolId={detail.id} focusDocId={focusDocId} />
+              )}
+
+              {detailTab === "ai" && detail.id != null && (
+                <AiTab
+                  toolId={detail.id}
+                  toolName={detail.name}
+                  currentDesc={detail.desc_short}
+                  onOpenDoc={(docId) => {
+                    setFocusDocId(docId);
+                    setDetailTab("docs");
+                  }}
+                  onApplied={() => {
+                    if (selected != null) void api.detail(selected).then(setDetail);
+                    setReloadKey((k) => k + 1);
+                  }}
+                />
+              )}
             </>
           )}
         </div>
       </div>
+
 
       <div className="statusbar">
         <span className={notice ? "warn" : ""}>{statusLine}</span>

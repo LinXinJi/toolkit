@@ -644,3 +644,30 @@ indeterminate 的无限循环动画。
 * GUI 的 AI 面板（批量描述审批队列、问答侧栏）
 * 命令建议（草稿 + 危险命令红标 + 二次确认）
 * 重复工具归并建议（按 `head_hash` 分组 + LLM 判断）
+
+## M3b/M4b GUI 文档预览 + AI 面板
+
+### 做的事
+* 后端 8 个新 IPC：`tool_docs` / `doc_text` / `doc_open` / `doc_index_tool` /
+  `ai_state` / `ai_describe` / `ai_apply_description` / `ai_ask`
+* 前端拆出两个组件：`DocTab.tsx`（文档列表 + 正文预览）、`AiTab.tsx`（描述建议 + 问答）
+* 详情区改为三页签：详情 / 文档 / AI；AI 引用可点击跳转到对应文档
+
+### 三个设计决定
+1. **正文预览限 400 行**：几十 MB 的手册塞进 WebView 会直接卡死；
+   超限时提示"看全文请用系统程序打开"
+2. **AI 描述必须点「采用」才写库** —— 页签里显示 `desc_src`，写错了能看出来源
+3. **AI 未配置时给命令而不是空白**：直接显示 `toolkit ai config --key <KEY>`，
+   避免"按钮点了没反应"
+
+### 与 CLI 的关系
+GUI 全部复用同一套 store/ai API，没有第二份业务逻辑：
+* `ai_describe` 与 `toolkit ai describe` 同一实现（`tasks::describe`）
+* `ai_ask` 与 `toolkit ai ask` 同一实现（FTS 粗排 + LLM）
+* 区别只在"确认方式"：CLI 用 `--yes`，GUI 用「采用」按钮
+
+### 验证
+* `npm run build` 通过（tsc strict + noUnusedLocals）：JS 202 KB / CSS 8.3 KB
+* `cargo build --release -p toolkit-gui` 0 警告；启动冒烟无 stderr
+* 133 个 Rust 测试全绿，clippy 0 警告
+* UI 交互仍需人工验收（清单 2.13），因为目前没有 UI 自动化

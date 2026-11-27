@@ -4143,6 +4143,7 @@ dependencies = [
  "serde_json",
  "tauri",
  "tauri-build",
+ "toolkit-ai",
  "toolkit-core",
  "toolkit-discover",
  "toolkit-launch",

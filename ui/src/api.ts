@@ -106,6 +106,50 @@ export interface Progress {
 
 export const PROGRESS_EVENT = "tk://progress";
 
+export interface DocSummary {
+  id: number;
+  title: string;
+  kind: string;
+  has_text: boolean;
+  bytes: number;
+}
+
+export interface DocText {
+  text: string;
+  total_lines: number;
+  truncated: boolean;
+  has_text: boolean;
+}
+
+export interface AiState {
+  configured: boolean;
+  model: string;
+  base_url: string;
+  tokens_today: number;
+  daily_budget: number;
+  cache_entries: number;
+}
+
+export interface DescribeReply {
+  desc: string;
+  tags: string[];
+  category: string | null;
+  degraded: boolean;
+}
+
+export interface AskCitation {
+  doc_id: number;
+  tool_name: string;
+  title: string;
+  kind: string;
+}
+
+export interface AskReply {
+  text: string;
+  citations: AskCitation[];
+  cached: boolean;
+}
+
 export const api = {
   envInfo: () => invoke<EnvInfo>("env_info"),
   search: (q: string, limit = 200, offset = 0) =>
@@ -134,6 +178,20 @@ export const api = {
 
   /** 取消正在进行的目录扫描（置位取消令牌，遍历会尽快退出） */
   cancelScan: () => invoke<boolean>("cancel_scan"),
+
+  // ── 文档（M3b）──
+  toolDocs: (toolId: number) => invoke<DocSummary[]>("tool_docs", { toolId }),
+  docText: (docId: number) => invoke<DocText>("doc_text", { docId }),
+  docOpen: (docId: number) => invoke<void>("doc_open", { docId }),
+  docIndexTool: (toolId: number) => invoke<string>("doc_index_tool", { toolId }),
+
+  // ── AI（M4b）──
+  aiState: () => invoke<AiState>("ai_state"),
+  aiDescribe: (toolId: number) => invoke<DescribeReply>("ai_describe", { toolId }),
+  aiApplyDescription: (toolId: number, desc: string) =>
+    invoke<void>("ai_apply_description", { toolId, desc }),
+  aiAsk: (question: string, topK: number) =>
+    invoke<AskReply>("ai_ask", { question, topK }),
 
   /** 取图标（BMP 字节）；空数组表示没有图标 */
   iconFor: (id: number) => invoke<ArrayBuffer | Uint8Array>("icon_for", { id }),

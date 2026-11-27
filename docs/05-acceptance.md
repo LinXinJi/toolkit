@@ -273,6 +273,23 @@ cargo run -p toolkit-gui
 - [ ] 同一问题问两遍 → 第二次提示"命中本地缓存，未产生费用"
 - [ ] 超过 `--budget` 后拒绝调用并说明原因
 
+### 2.13 GUI 文档预览 + AI 面板（M3b/M4b）
+
+```powershell
+.\target\release\toolkit.exe --data-dir F:\accept-gui doc discover --tool <工具> --yes
+powershell -ExecutionPolicy Bypass -File scripts\gui.ps1 -Release
+```
+
+- [ ] 选中工具 → 右侧出现「详情 / 文档 / AI」三个页签
+- [ ] 「文档」页签列出 README/手册，PDF 显示"仅登记"、md/txt 显示"可检索"
+- [ ] 点某个文档 → 下方显示正文；超过 400 行时提示"只显示前 400 行"
+- [ ] 没有索引时点「建立索引」→ 提示索引了几篇，并刷新列表
+- [ ] 「用系统程序打开」能真的用系统默认程序打开文件
+- [ ] 「AI」页签未配 Key 时显示配置指引（不是空白或报错）
+- [ ] 配好 Key 后点「AI 生成描述」→ 显示草稿 + 标签/分类；**点「采用」前不会写库**
+- [ ] 「采用」后回到「详情」页签，描述已更新且来源显示 `ai`
+- [ ] 「问文档」输入问题 → 答案带引用；点引用自动跳到「文档」页签并定位到那篇
+
 ---
 
 ## 3. 明确不在本次验收范围

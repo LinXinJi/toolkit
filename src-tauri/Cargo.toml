@@ -16,3 +16,4 @@ toolkit-platform = { path = "../crates/platform" }
 toolkit-store = { path = "../crates/store" }
 toolkit-discover = { path = "../crates/discover" }
 toolkit-launch = { path = "../crates/launch" }
+toolkit-ai = { version = "0.1.0", path = "../crates/ai" }
