@@ -2,7 +2,7 @@
 .SYNOPSIS
     一条命令打开 Toolkit 图形界面
 .DESCRIPTION
-    Tauri 的 debug 构建会去连 http://localhost:1420（Vite 开发服务器）。
+    Tauri 的 debug 构建会去连 http://127.0.0.1:1420（Vite 开发服务器）。
     这个脚本负责把这些琐事处理掉：缺依赖就装、缺 dist 就构建、按需起 Vite、
     退出时清理后台进程。
 .PARAMETER Release

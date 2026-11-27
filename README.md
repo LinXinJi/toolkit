@@ -129,7 +129,7 @@ data/
 ## 测试与验收
 
 ```bash
-cargo test          # 106 个单元/集成测试（其中 5 个仅 Windows 编译）
+cargo test          # 110 个单元/集成测试（其中 5 个仅 Windows 编译）
 ```
 
 ```powershell

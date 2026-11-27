@@ -1,5 +1,9 @@
 # Toolkit 方案规划 v0.1
 
+> **这是规划稿，不是现状文档。** 未实现/已偏离的部分已在正文用引注标出
+> （搜“未实现”）；没标注的地方以 README、docs/03（实现笔记）为准。
+> 已落地进度：M0 / M1 / M1.5 / M1.5b / M1.6 / M2 / M2b / M2.5；M1.5c、M2c、M3、M4、M5 尚未开工。
+
 > 可移植 · 高性能 · AI 辅助的本机工具索引与启动器
 > 定位：索引 + 启动 + 文档 + 换机还原安装（不含日常升级管理 / 多版本运行时）
 > 栈：Tauri 2 + Rust + SQLite(FTS5) + React/TS，Windows 优先、跨平台抽象
@@ -245,11 +249,17 @@ CREATE VIRTUAL TABLE docs_fts USING fts5(
 
 **搜索排序**：`bm25(tools_fts, 10, 8, 3, 2, 1) + favorite*2 + use_score + 前缀命中加分`。支持 `@cat:`、`tag:`、`kind:`、`v>` 等查询 DSL，DSL 解析器同时被 AI 自然语言检索复用。
 
+> 落地补充：实际实现是**两轮检索** —— FTS5 先查（拉丁词加前缀通配 `"note"*`），名额没满再用 LIKE 补一轮中缀命中（`lookup` → `nslookup`）；汉字不加 `*`。详见 docs/03「搜索质量修正」。
+
 ---
 
 ## 5. 可移植性设计（这是本项目的差异化点，必须一开始就定死）
 
 ### 5.1 模式判定
+> **已实现 6 级判定链**（以代码为准，早期只写了后 3 级）：
+> `TOOLKIT_DATA_DIR` 环境变量 → `--data-dir <路径>` → `--portable` → exe 同级 `toolbox.portable`
+> → exe 目录可写 → 兜底 `%LOCALAPPDATA%\Toolkit`。
+
 ```text
 --portable 参数 > exe 同级存在 toolbox.portable 标记文件 > exe 目录可写 → 便携模式
 否则 → 安装模式（%LOCALAPPDATA%\Toolkit）
@@ -259,9 +269,11 @@ CREATE VIRTUAL TABLE docs_fts USING fts5(
 Toolkit.exe
 toolbox.portable            (空标记文件)
 data/toolkit.db
-data/icons/                 (PNG，按 head_hash 命名，天然去重)
+data/icons/                 (BMP 32×32，按 uid 命名 data/icons/<uid>.bmp；早期设计写的是 PNG/head_hash)
 data/logs/
-data/backup/                (VACUUM INTO 快照，保留 3 份)
+data/backup/                (VACUUM INTO 快照；**目前不自动清理**，设计稿里的“保留 3 份”未实现)
+data/configs/               (配置快照，按 <uid>/<config_id>/ 分开)
+data/pkgs/                  (离线安装包仓 —— 目录建了，缓存逻辑未实现)
 ```
 
 ### 5.2 介质自适应（便携 = 一定会有人在 U 盘/网络盘上跑）
@@ -377,6 +389,10 @@ trait AiProvider {
 ---
 
 ## 8. 目录结构
+> 下面是**当初的规划**；实际落地的目录以 README「结构」一节为准。差异如下：
+> `crates/ai/`、`crates/ipc/` **不存在**（IPC 直接写在 `src-tauri/src/main.rs`，AI 尚未开工，
+> 表结构 `ai_cache`/`ai_usage` 已预留）；`fixtures/` 不存在；`scripts/` 里只有 `gui.ps1`、`smoke.ps1`
+>（没有 bench_scan/bench_search，基准数据靠 `demo` 子命令）；`ui/` 用的是**手写 CSS，不是 Tailwind**。
 
 ```text
 F:/toolkit/
@@ -388,14 +404,16 @@ F:/toolkit/
 │  ├─ probe/       PE 解析、文件属性、版本管线、图标提取
 │  ├─ launch/      LaunchSpec 执行器
 │  ├─ install/     来源识别 + winget/scoop/choco 适配器 + 还原计划与执行（docs/02）
-│  ├─ ai/          Provider、提示模板、缓存、脱敏
-│  └─ ipc/         Tauri commands / events（薄层）
+│  ├─ config/      配置文件登记/快照/diff/还原
+│  ├─ platform/    便携判定 + 介质自适应 + 图标提取
+│  ├─ ai/          （未实现）Provider、提示模板、缓存、脱敏
+│  └─ ipc/         （未实现）Tauri commands / events（现内联在 src-tauri）
 ├─ src-tauri/      main.rs、tauri.conf.json、capabilities、icons
-├─ ui/             React + TS + Vite + Tailwind
+├─ ui/             React + TS + Vite（手写 CSS，无 Tailwind）
 ├─ cli/            toolkit-cli（复用 core，list/search/scan/launch）
 ├─ docs/
-├─ scripts/        打包、基准（bench_scan / bench_search）
-└─ fixtures/       测试用假 PE、假注册表导出、假 README
+├─ scripts/        gui.ps1、smoke.ps1（规划里的 bench_scan / bench_search 未做）
+└─ fixtures/       （未实现）
 ```
 
 ---
@@ -403,21 +421,23 @@ F:/toolkit/
 ## 9. 里程碑
 
 ### M0 地基（3~5 天）— ✅ 已完成（Rust 侧）
-- workspace + `toolkit.db` 建库与迁移框架（2 个迁移，含 docs/02 的还原表）
+- workspace + `toolkit.db` 建库与迁移框架（当时 2 个迁移，现在是 **3 个**：init / provisioning / review_and_configs）
 - 便携模式判定 + 数据目录 + 介质自适应（WAL/TRUNCATE 切换，决策留痕在 meta）
 - 单写者 actor（批量事务 + 失败上报）+ 读连接池（`query_only`）+ 中文 FTS + 检索 DSL
 - `toolkit-cli`：doctor / stats / add / list / search / demo / backup / reset
 - ✅ 验收（已实测）：写入 1000 条 → 关进程 → 重开数据仍在；`db_uuid` 稳定、
-  schema v2、page_size 8192、journal=WAL；空目录首次运行自动建库；备份可独立打开
+  schema **v3**（M0 当时是 v2，M1.6 加了 0003）、page_size 8192、journal=WAL；空目录首次运行自动建库；备份可独立打开
 - 实测：5 万条批量写入 6.37 s（7852 条/秒），检索 9~24 ms，库 51.8 MB
 - ⚠️ **Tauri 壳 + 前端脚手架 + IPC 拆到 M1.5**：先把可验证的索引内核做透，
   避免 UI 与数据层同时变动导致回归难定位。
 
-### M1.5 Tauri GUI（1 周）
-- Tauri 2 壳：窗口/单实例/capabilities 最小化；IPC 只暴露自定义 command
+### M1.5 Tauri GUI（1 周）— ✅ 已完成（M1.5b 补图标/进度流）
+- Tauri 2 壳：窗口/capabilities 最小化；IPC 只暴露自定义 command
+  > 设计稿里的**单实例、托盘、全局热键均未实现**（且 §11 自己说了“不常驻托盘、不注册全局热键”）。
 - 工具型三栏 UI：左分类标签树 · 中虚拟滚动列表 · 右详情；深色优先、键盘优先
-- `Ctrl+K` 聚焦搜索；命令面板；扫描进度用 event 流分段推送
-- ✅ 验收：冷启到可交互 ≤ 500 ms；万条列表滚动不掉帧
+- `Ctrl+K` 聚焦搜索；扫描进度用 event 流分段推送
+  > 设计稿里的 **`Ctrl+P` 命令面板未实现**（快捷键只有 `Ctrl+K`/`/`/`↑↓`/`j k`/`Enter`/`Ctrl+Enter`）。
+- ⚠️ 验收：**冷启到可交互 ≤ 500 ms 至今未正式测量**（需 1 万条库）；万条列表滚动不掉帧（虚拟滚动已就位）
 
 ### M1 索引内核（1.5 周）— ✅ 已完成（图标/手动编辑顺延到 M1.5）
 - `DirWalk` 扫描器 + PE 头解析（架构/子系统/版本资源）+ head_hash
@@ -428,20 +448,32 @@ F:/toolkit/
 - ✅ 验收（已实测）：14.3 万文件 / 3418 工具 **9.2 s**；增量重扫 0 探测 **7.5 s**；
   中文 2 字查询 2~7 ms；版本覆盖率 96.6%（详见 docs/03）
 
-### M2 发现与启动（1.5 周）
+### M1.6 受控导入 + 配置管理（1 周）— ✅ 已完成（计划外插入，设计见 docs/04）
+- `review_state` 三态 + 扫描写 pending + 7 步向导 + `toolkit review`
+- 配置登记 / 快照 / diff / 还原 / 候选探测；敏感文件路径+内容双判定
+- 实现记录见 docs/03「M1.6 受控导入 + 配置管理」，验收见 docs/05
+
+### M2b 开始菜单 `.lnk` 与 UWP 发现（0.5 周）— ✅ 已完成（计划外插入）
+- `.lnk` 解析（153/259 ≈ 59%）、`Get-StartApps` 三类分流（UWP/经典/打包应用）
+- UWP/打包应用在还原计划里显式“跳过”，不制造 259 条假“需安装”
+- 实现记录见 docs/03「M2b 开始菜单与 UWP 发现」
+
+### M2 发现与启动（1.5 周）— ✅ 已完成（热键/托盘/单实例/盘符 relink 除外）
 - 注册表 / AppPaths / PATH / 开始菜单 / AppX / 包管理器 扫描器
 - LaunchSpec 全类型启动 + capture 输出面板 + 启动历史
-- 全局热键、托盘、单实例、快速搜索窗（类似 PowerToys Run）
-- 盘符漂移 relink + `missing` 修复流程
+- 全局热键、托盘、单实例、快速搜索窗（类似 PowerToys Run）—— **未实现**
+- 盘符漂移 relink + `missing` 修复流程 —— **未实现**（M2c，`volume_id`/`rel_path` 已入库）
 - ✅ 验收：新系统上 30s 内自动认出 ≥ 80% 已装软件；断网、盘符改变后工具可自愈
 
 > 注：M1/M2 期间必须**顺手把来源写进 `install_sources`**（注册表 `Uninstall` 键、包管理器目录、下载 URL），成本 3~4 天，但决定 M2.5 的还原上限。
 
-### M2.5 溯源与换机还原（1.5~2 周）
+### M2.5 溯源与换机还原（1.5~2 周）— ✅ 已完成（清单/续跑/执行器）
 - `crates/install`：`resolver` 来源识别 + 匹配器（confidence）+ `planner` 差异计划 + `executor` 状态机（逐项落库、崩溃可续）
 - 适配器：winget / scoop / choco（v1.0）；msstore / url / zip / msi 顺延 v1.1
-- 还原面板（差异表 + 待确认队列 + 逐项命令预览）、`toolkit restore --plan/--dry-run/--only/--resume`
-- 清单双向：`export --manifest tools.yaml` / `restore --manifest`（无 GUI 也能跑）、`--bundle` 打包
+- 还原面板（差异表 + 待确认队列 + 逐项命令预览）、`toolkit restore [--only/--tier/--manual-only/--include-present/--resume]`
+  > 设计稿里的 `--plan`／`--dry-run` **未实现**；“只出计划”是不加 `--yes` 的默认行为。
+- 清单双向：`export [out.json]` / `import manifest.json`（无 GUI 也能跑）
+  > 设计稿里的 `--manifest tools.yaml`（YAML）与 `--bundle` 打包 **均未实现**，清单只能是 JSON。
 - ✅ 验收：干净机器导入 DB 后，A 级工具无人值守装回并校验版本；E 级生成完整人工清单；中途杀进程能续跑
 - v1.1 顺延：离线包仓 `artifacts`（U 盘零网络全量还原）、bundle 导入导出、AI 参与来源匹配
 

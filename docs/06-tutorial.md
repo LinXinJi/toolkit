@@ -10,7 +10,7 @@
 1. [它是什么、不是什么](#1-它是什么不是什么)
 2. [安装与部署](#2-安装与部署)
 3. [五分钟上手](#3-五分钟上手)
-4. [三条主线工作流](#4-三条主线工作流)
+4. [工作流 A–F（六条）](#4-六条主线工作流)
 5. [命令参考](#5-命令参考)
 6. [搜索语法与排序](#6-搜索语法与排序)
 7. [数据与文件布局](#7-数据与文件布局)
@@ -47,7 +47,7 @@
 
 - ⚠️ 换机还原只覆盖 **A 级（包管理器）** 自动安装；D 级 msi/商店与 E 级自编译工具只出人工清单
 - ❌ 不做日常升级管理（"把已装的都升到最新"不在范围内）
-- ❌ 没有图形界面（Tauri GUI 在 M1.5，未实现）
+- ❌ **没有**添加向导与配置管理的图形界面（CLI 专属）；但**图形界面本身已经有了**（Tauri 2，见 §5.5）
 - ❌ 没有 AI（DeepSeek 接入在 M4，未实现；数据库表已预留）
 - ❌ 不会做盘符漂移自动重定位（M2c，`volume_id`/`rel_path` 已入库）
 
@@ -65,7 +65,7 @@ cd F:\toolkit
 cargo build --release
 ```
 
-产物：`target\release\toolkit.exe`，约 **3.8 MB**（SQLite 已静态编进去，无额外依赖）。
+产物：`target\release\toolkit.exe`，约 **4.4 MB**（4 623 360 B；SQLite 已静态编进去，无额外依赖）。
 
 ### 2.2 便携部署（推荐）
 
@@ -85,7 +85,7 @@ D:\Toolkit\
    ├─ configs\          ← 配置文件快照
    ├─ backup\           ← 数据库备份
    ├─ logs\
-   ├─ icons\            ← 预留（图标提取在 M1.5）
+   ├─ icons\            ← 图标缓存（`<uid>.bmp`，提取失败降级为类型徽标）
    └─ pkgs\             ← 预留（离线安装包仓，M2.5）
 ```
 
@@ -180,7 +180,9 @@ python -c "import sqlite3;print(sqlite3.connect(r'D:\Toolkit\data\toolkit.db').e
 
 ---
 
-## 4. 三条主线工作流
+## 4. 六条主线工作流
+
+> 顺序按“用得上的先后”排：A 添加 → B 批量扫描审核 → D 自动发现 → E 启动 → F 换机还原 → C 配置管理。
 
 ### 工作流 A：精心添加一个工具（向导 7 步）
 
@@ -272,13 +274,16 @@ C:\Program Files    seen 42812  tools 718  cached 0  1802 ms
 .\toolkit.exe review
 ```
 ```text
-待确认 1717 条。逐条决定：a 确认 / r 拒绝 / s 跳过 / e 改名后确认 / A 全部确认 / R 全部拒绝 / q 退出
+待确认 467 条。逐条决定：a 确认 / r 拒绝 / s 跳过 / e 改名后确认 / A 全部确认 / R 全部拒绝 / q 退出
 
-[1/1717] 7zFM
+[1/467] 7zFM
    版本 24.08   x64/gui   7-Zip File Manager   scan:C:\Program Files
    路径 C:\Program Files\7-Zip\7zFM.exe
    › [a/r/s/e/A/R/q]
 ```
+
+> 交互式审核**一次只取 500 条**（`list_pending(500)`），所以上面那个数字最大就是 500 多；
+> 草稿上千时先把这 500 条过完再跑一次。批量放行（`--accept-all`）会分批循环直到取空。
 
 按键含义：
 
@@ -716,7 +721,7 @@ db_uuid    46a7e4606d344cc9ea21ac9b
 ```
 
 排序按 `use_score`（启动频率 + 新近度衰减）。目前启动记录只能通过程序内置接口写入，
-`launch` 命令会在 M2（启动器）一起上线，届时用得多的工具会自动往上浮。
+`launch` 命令已经可用（见 §5「`launch`」）。用得多的工具会自动往上浮，前提是有启动记录。
 
 ---
 
@@ -745,7 +750,7 @@ db_uuid    46a7e4606d344cc9ea21ac9b
 - 路径含 `.ssh` `.aws` `.gnupg` `.kube`
 - **文件内容**前 4KB 含 `api_key / apikey / access_token / secret / password / authorization / begin private key` 等
 
-**快照策略**：每个配置保留最近 **20** 个；单文件 **> 8MB** 拒拍（只提示，不报错中断）。
+**快照策略**：每个配置保留最近 **20** 个（只有条数上限，没有时长上限）；单文件 **> 8MB** 会**报错中止**（退出码 1，不会写快照记录）。
 
 ---
 
@@ -789,7 +794,7 @@ scoop/choco 目录特征 → `A`、msi ProductCode → `D`、官网 URL → `B`�
 ### `icon` — 提取图标（排查用）
 
 ```powershell
-.\toolkit.exe icon <工具> [--out 路径]
+.\toolkit.exe icon <工具> [输出路径]
 ```
 
 从 exe 提取图标并存成 32×32 BMP（已把透明像素预乘到深色底，避免"图标周围一圈黑框"）。
@@ -894,7 +899,10 @@ copy data\backup\toolkit-1795743812144.db D:\restore-test\toolkit.db
   检索 解压             命中 100  21.92 ms
   检索 串口调试           命中 100  12.18 ms
   检索 git            命中 100  9.09 ms
+  检索 数据库管理器00001     命中 1    0.31 ms
 ```
+
+（命中数封顶 100 —— 即查询默认 `limit`；数字每台机器不同。）
 
 用来验证写入/检索性能，或干脆拿它当搜索的练手数据。**注意：它会真的写进库里。**
 
@@ -978,8 +986,22 @@ powershell -ExecutionPolicy Bypass -File scripts\gui.ps1
 不会出现空行。想看某个工具为什么没图标：
 
 ```powershell
-.\toolkit.exe icon <工具> --out D:/tmp/x.bmp
+.\toolkit.exe icon <工具> D:/tmp/x.bmp
 ```
+
+> 输出路径是**位置参数**（`icon <工具> [路径]`），没有 `--out` 开关。
+
+**视图与类型是两个独立维度（求交，不是互斥）**：
+
+- 左栏上半是**视图**（全部 / 待确认 / 星标），下半是**类型**（exe / 命令行 / 快捷方式 …），两者**同时生效**。
+  以前点类型会覆盖"待确认"上下文 → 列表空但计数显示 47，这个坑已修。
+- 再点一次已经选中的类型 = **取消类型筛选**；侧栏标题右侧还有「清除」。
+- 类型后面的数字只在"没按类型筛选"时才准（按类型筛选后它会塌缩成一项，别再拿它对账）。
+- 空列表时会给具体原因：「当前视图里没有 X 类型」，而不是笼统的"没有匹配"；
+  搜索无结果时还会提示「还有 N 条草稿未确认」并给一个「去待确认里看看」的按钮。
+
+**滚动条**：WebView2 是 Chromium，默认滚动条在深色界面里又亮又粗，已用 `::-webkit-scrollbar`
+收窄到 10px、做成半透明（悬停时变亮）。
 
 第一版覆盖：搜索、按类型/待确认/星标筛选、详情、审核（确认/拒绝）、启动、一键发现。
 已包含：真实图标、分阶段进度条、界面内目录扫描。
@@ -1205,7 +1227,8 @@ copy data\backup\<最新>.db data\toolkit.db
 被判定为含机密，自动掩码。确认周围没人再看明文：`config show 1 --raw`。
 
 **Q9：快照太大 / 占空间？**
-单文件 > 8MB 会拒拍（只提示）。每个配置最多 20 个快照，超出自动淘汰最旧的。
+单文件 > 8MB 会**直接报错**（`config snapshot` 退出码 1），不会留下任何快照记录。
+每个配置最多 20 个快照，超出自动淘汰最旧的。
 想手工清理：删 `data\configs\<uid>\<config_id>\` 下的旧 `.bak` 文件（DB 记录会残留但无害）。
 
 **Q10：`config add` 报"匹配不唯一"？**
@@ -1216,6 +1239,18 @@ copy data\backup\<最新>.db data\toolkit.db
 ```
 
 工具 id 从 `search`/`list` 输出的第一列取。
+
+**Q11：跑 GUI 时窗口里报「拒绝连接 / 无法访问此页面」？**
+Tauri 的 **debug 构建**走 `devUrl`（`http://127.0.0.1:1420`），必须有 Vite 在跑。
+用 `scripts\gui.ps1`（它负责起 Vite），或 `scripts\gui.ps1 -Release`（直接读 `ui/dist`）。
+注意：debug 构建要连 `devUrl`，所以**只 `cargo run -p toolkit-gui` 而没起前端会白屏/拒连**。
+探活别用 `Invoke-WebRequest http://localhost:1420`——它会走 IPv6 成功骗你，请探 `127.0.0.1`。
+
+**Q12：终端里报 `'tsc' 不是内部或外部命令`？**
+`ui/node_modules` 是在 WSL 里用 Linux npm 装的：`.bin/` 下是 Unix 符号链接，没有 `tsc.cmd`/`vite.cmd`
+这些 Windows 垫片。GUI 前端的所有 npm 命令**都要在 Windows 侧**跑（`cmd /c "npm --prefix ui run …"`），
+删掉 `ui/node_modules` 用 Windows 的 npm 重装即可。反过来，在 WSL 里跑 `npm run build` 会因为
+rollup 的 win32 原生模块加载失败而报 `MODULE_NOT_FOUND`。
 
 ---
 
@@ -1229,12 +1264,12 @@ copy data\backup\<最新>.db data\toolkit.db
 | 不做日常升级管理 | 无法"一键全部都升到最新" | 刻意不做，避免动你已稳定运行的版本 |
 | 离线包仓未实现 | 还原需要联网下载 | v1.1（`artifacts` 表已就绪） |
 | UWP 应用无法换机还原 | 只有 AUMID，没有可复现安装路径 | 计划里显式标为"跳过"而非"缺" |
-| `.lnk` 目标解析率约 64% | 其余降级为"启动 .lnk 本身"（能启动、无法读版本） | 需要 COM 才能 100%，暂不引入 |
+| `.lnk` 目标解析率约 59%（153/259） | 其余降级为"启动 .lnk 本身"（能启动、无法读版本） | 需要 COM 才能 100%，暂不引入 |
 | 盘符漂移不会自动重定位 | 换盘符后路径需重扫 | M2c（volume_id + rel_path 已入库） |
 | 提权启动未实现 | 需要 UAC 的工具有自己的清单 | 保持"永不自动提权" |
 | 图标仅 Windows 提取 | 其它平台退化为类型徽标 | 跨平台时补 |
 | WindowsApps 读不到 | 部分 UWP 应用扫不到 | 系统权限所限，M2 用 AppX API 单独处理 |
-| 无 WebView2 则 GUI 不可用 | 便携环境可能缺 | M1.5 提供 bootstrapper + 离线版两个产物 |
+| 无 WebView2 则 GUI 不可用 | 便携环境可能缺（Win11 自带，Win10 多数已由 Edge 装上） | 计划里的 bootstrapper / 离线版产物尚未做 |
 | 中文单字搜索较宽 | 召回多但排序仍可用 | 后续可加拼音首字母索引 |
 
 ---

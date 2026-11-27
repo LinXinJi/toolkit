@@ -67,7 +67,8 @@ scan / AI ──► pending ──────► confirmed
 
 ## 4. 添加工具向导（7 步，每步可返回/跳过/取消）
 
-命令：`toolkit add <路径> --wizard`（或 GUI 里"添加工具"）。
+命令：`toolkit add <路径>`（**向导就是默认行为**，没有 `--wizard` 开关；`--yes` 才是跳过向导）。
+GUI 里目前**没有**“添加工具”入口（只能发现/扫描/审核），向导只在 CLI。
 每一步都显示「依据」和「将写入」，按 Enter 接受草稿，输入新值则覆盖。
 
 | # | 步骤 | 草稿从哪来 | 你会看到 | 可写入字段 |
@@ -102,8 +103,8 @@ scan / AI ──► pending ──────► confirmed
 | --- | --- |
 | 登记 | 一个工具可挂多个配置（`.gitconfig`、`settings.json`、整个 `%APPDATA%\Foo` 目录） |
 | 预览 | 只读看内容 + 大小/mtime/哈希（敏感文件默认掩码） |
-| 编辑 | 打开前**自动快照**（`reason=pre_edit`），这就是"手滑保险" |
-| 快照 | 手动/自动，存到 `data/configs/<tool_uid>/<config_id>/<ts>-<reason>.bak` |
+| 编辑 | ❌ 未实现：没有 `config edit`，`SnapshotReason::PreEdit` 定义了但从未被构造 |
+| 快照 | 手动/自动，存到 `data/configs/<tool_uid>/<config_id>/snap[-.secret]-<ts>-<reason>.bak`（目录型是 `.dir`） |
 | diff | 任意两个快照之间、或快照 vs 当前文件，行级 diff |
 | 还原 | 还原前先给当前版本拍快照（`pre_restore`），永不丢状态 |
 
@@ -114,17 +115,22 @@ scan / AI ──► pending ──────► confirmed
 
 `sensitive=1` 的后果：
 1. 列表与预览**默认掩码**（显示 `sk-****abcd`）
-2. **不进入** `export --bundle`
-3. 仍可快照（你自己机器上），但快照文件名后缀 `.secret.bak` 并在 UI 上加红标
+2. **不进入**任何导出包（`export --bundle` 本身还没实现；将来做了也要排除敏感快照）
+3. 仍可快照（你自己机器上），但快照文件名变成 `snap.secret-<ts>-<reason>.bak` 并在 UI 上加红标
 
 ### 5.3 快照存放
 ```text
-data/configs/<tool_uid>/<config_id>/1795743843036-manual.bak
+data/configs/<tool_uid>/<config_id>/snap-1795743843036-manual.bak        # 普通单文件
+data/configs/<tool_uid>/<config_id>/snap.secret-1795743843036-manual.bak # 敏感单文件
+data/configs/<tool_uid>/<config_id>/snap-1795743843036-manual.dir/       # 目录型配置
 ```
 - 全部在便携 `data/` 里，随盘走、可离线还原（你选的方案）
-- 保留策略：每个 config 最多 20 个快照 / 90 天，超出按时间淘汰（可在设置改）
-- 目录型配置（整个 AppData 子目录）打包成 `.tar.zst`，单文件配置直接复制
-- 体积护栏：单文件 > 8MB 默认跳过快照（提示"太大，仅记录指纹"）
+- 保留策略：每个 config 最多 **20** 个快照（`KEEP_SNAPSHOTS`），超出按时间淘汰；
+  > 早期设计写的“/ 90 天 + 可在设置改”**没有实现**：只按条数淘汰，没有时长策略，也没有设置项。
+- 目录型配置是**裸目录拷贝**（`snap*.dir/`），不打包；
+  > 设计稿里的 `.tar.zst` 没做（仓库里没有 tar/zstd 依赖）。
+- 体积护栏：单文件 > 8MB 时**直接报错并中止**（`config snapshot` 退出码 1，不写任何快照记录）；
+  错误文案里写的“只记录指纹”只是提示语，实际并没有落一条 fingerprint-only 的快照。
 
 ### 5.4 diff 实现
 用 `similar` crate 做行级 Myers diff，输出统一格式 `@@` 分块的 unified diff，
@@ -177,22 +183,24 @@ CREATE INDEX ix_snap_config ON config_snapshots(config_id, taken_at DESC);
 
 ```bash
 # 受控添加
-toolkit add <path> --wizard          # 7 步向导，逐步确认
+toolkit add <path>                   # 7 步向导，逐步确认（默认；没有 --wizard）
 toolkit add <path> --yes             # 跳过向导（老行为，明确知情）
-toolkit review                       # 交互式审核队列
+toolkit review                       # 交互式审核队列（一次取 500 条，循环续）
 toolkit review --accept-all --source "scan:C:\Windows"   # 批量放行某来源
 
 # 配置管理
 toolkit config add <tool> <path> [--label L] [--sensitive]
 toolkit config list [<tool>]
-toolkit config show <config_id>              # 敏感文件默认掩码
-toolkit config snapshot <config_id> [--reason manual]
+toolkit config show <config_id> [--raw]      # 敏感文件默认掩码
+toolkit config snapshot <config_id> [--note 文本]
+toolkit config snapshots <config_id>
 toolkit config diff <config_id> [--from ID] [--to ID]
 toolkit config restore <config_id> <snap_id> # 先自动快照当前状态
 toolkit config candidates <tool>             # 猜出的配置候选（只读，不写）
 ```
 
-所有写命令统一支持 `--dry-run`，只打印"将要做什么"。
+> **不是**所有写命令都有 `--dry-run`：只有 `scan` / `discover` / `launch` /
+> `restore`（靠不加 `--yes` 预演）支持。`add`、`config add|snapshot|restore` 没有该开关。
 
 ---
 
@@ -228,9 +236,11 @@ toolkit config candidates <tool>             # 猜出的配置候选（只读，
 | 7 步向导（每步显示依据、可返回、可取消、末步预览副作用） | ✅ CLI |
 | 配置登记 / 预览（掩码）/ 快照 / diff / 还原 / 候选探测 | ✅ |
 | 敏感文件：路径 + 内容双判定，diff 也掩码 | ✅ |
-| 快照存放在 `data/configs/`，保留 20 个、>8MB 不存内容 | ✅ |
+| 快照存放在 `data/configs/`，保留 20 个、>8MB 直接报错 | ✅ |
 | 可信目录白名单（`trusted_roots` 表已建，逻辑待接） | ⬜ M2 |
-| GUI 版向导/审核队列 | ⬜ M1.5 |
+| GUI 版审核队列（待确认视图 + 确认/拒绝） | ✅ M1.5 |
+| GUI 版添加向导 | ⬜ 未开始 |
+| 配置管理 GUI（登记/快照/diff） | ⬜ M1.5c |
 
 CLI 示例：
 ```bash

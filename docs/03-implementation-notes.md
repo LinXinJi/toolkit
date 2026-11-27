@@ -39,7 +39,7 @@
 | 检索 `git`（50k 库，命中 3125） | 9.1 ms | 同上 |
 | 检索 `kind:exe 串口`（50k 库） | 23.7 ms | 同上 |
 | 库体积 5 万条 | 51.8 MB（≈1 KB/条） | 1 万条 < 50 MB ✅ |
-| CLI 单文件（含 SQLite） | 3.2 MB | — |
+| CLI 单文件（含 SQLite） | 3.2 MB（M0 时期）→ 现在 4.4 MB（4 623 360 B，功能变多了） | — |
 
 结论：检索延迟与库体积已达标；M1 加"只读表 + 预生成摘要列"后可再降一档。
 
@@ -96,7 +96,8 @@ curl.exe     cli  8.22.0           x64/console  The curl executable   signed:tru
 
 ### 待补
 
-* 图标提取（`data/icons/<key>.png`）与 `--depth` 之外的白名单/黑名单
+* 图标提取（M1.5b 已落地：**BMP** 32×32，按 `uid` 命名 `data/icons/<uid>.bmp`，不是 PNG/head_hash）
+  与 `--depth` 之外的白名单/黑名单（白名单仍未做）
 * 失效清理：`list_by_status` / `repo::list_by_status` 已就位，阈值策略待 M2 一起定
 * 61 个读/解析失败全部是无权限目录（WindowsApps 等），建议 UI 上汇总成“跳过 N 项”
 
@@ -104,7 +105,7 @@ curl.exe     cli  8.22.0           x64/console  The curl executable   signed:tru
 
 1. Tauri 2 壳 + 工具型三栏 UI（左分类树 · 中虚拟滚动列表 · 右详情），深色优先
 2. `Ctrl+K` 聚焦搜索；扫描进度用事件流分段推送（后端按 batch 发 event）
-3. 图标提取（用 `SHGetFileInfo`，写 PNG 到 `data/icons/`）
+3. 图标提取（用 `SHGetFileInfo`，写 BMP 到 `data/icons/<uid>.bmp`）
 4. 冷启 ≤ 500 ms 达标验证（1 万条库）
 
 
@@ -236,7 +237,7 @@ config restore 1 2→ 先自动拍 pre_restore 快照(#3)，再还原；#3 可�
 | 导出 | 5 个工具按等级分组（A 1 / E 4），含 host/db_uuid |
 | 测试 | 19 个新增（适配器命令构造 / 计划分级 / 执行器状态机 / 续跑 / 清单往返） |
 
-> 本轮**没有真的安装任何软件**：验证只做到 `--plan` 与 `--dry-run`，
+> 本轮**没有真的安装任何软件**：验证只做到“不加 `--yes` 的预演计划”（当时没有 `--plan`／`--dry-run` 这两个开关，现在也没有），
 > 执行路径由注入 Fake 适配器的单测覆盖。`--yes` 请你自己在需要时用。
 
 ### 还没做（v1.1）
@@ -290,16 +291,21 @@ config restore 1 2→ 先自动拍 pre_restore 快照(#3)，再还原；#3 可�
 ## M1.5 GUI 第一版（实测）
 
 ### 做了什么
-* `src-tauri`：Tauri 2 壳 + 7 个 IPC 命令（env_info / search / pending / tool_detail /
+* `src-tauri`：Tauri 2 壳 + **7 个** IPC 命令（env_info / search / pending / tool_detail /
   review / launch_tool / discover）
+  > **现状（M1.5b 之后）是 10 个**：env_info / search / pending / tool_detail /
+  > icon_for / icons_available / review / launch_tool / start_discover / start_scan。
+  > 原来的 `discover` 已拆成 `start_discover`（带进度事件）；注册表在 `src-tauri/src/main.rs` 的
+  > `generate_handler!`。
 * `ui`：React + TS + Vite，三栏深色界面，虚拟滚动（`@tanstack/react-virtual`），
   `Ctrl+K` 搜索、`↑↓` 选择、`Enter` 预览命令、`Ctrl+Enter` 执行
 * 图标：脚本生成 64×64 32bpp ICO（不引外部工具链）
 * 产物：JS 190 KB / CSS 3.3 KB（gzip 60 KB / 1.2 KB）
+  > 现在（含图标与滚动条样式）：JS 193 531 B / CSS 5 296 B（gzip 62 269 B / 1 637 B）
 
 ### 三个决策
 1. **IPC 层不写业务逻辑**
-   7 个命令全是"解析参数 → 调 store/discover/launch → 转 DTO"。
+   每个命令全是“解析参数 → 调 store/discover/launch → 转 DTO”（当时 7 个，现在 10 个）。
    好处是界面行为与 CLI 不可能分叉（同一套 API），代价是复杂交互要在前端编排。
 2. **执行前必须先看到命令行**
    `Enter` 只做 `launch_tool(dry_run=true)` 并把命令行贴到详情区；
@@ -321,10 +327,10 @@ config restore 1 2→ 先自动拍 pre_restore 快照(#3)，再还原；#3 可�
 * 启动冒烟：进程存活 6 秒无 stderr → 窗口正常打开（尚无 UI 自动化，交互部分需人工验收）
 
 ### 还没做（M1.5b）
-* 图标提取（`SHGetFileInfo` → `data/icons/`）与列表图标
-* 扫描进度：后端按 batch 发 event，前端显示进度条（当前是"一次调用等结果"）
-* 配置页（`toolkit config` 的图形版）、设置页（AI provider/预算）
-* 冷启动 ≤ 500 ms 的正式测量（1 万条库）
+* ~~图标提取（`SHGetFileInfo` → `data/icons/`）与列表图标~~ —— **已落地**（GDI 取 32×32 BMP）
+* ~~扫描进度：后端按 batch 发 event，前端显示进度条~~ —— **已落地**（`tk://progress` 事件流，见下文「开始扫描为什么像没反应」）
+* 配置页（`toolkit config` 的图形版）、设置页（AI provider/预算）—— 仍待做（M1.5c）
+* 冷启动 ≤ 500 ms 的正式测量（1 万条库）—— 仍待做
 
 ## 一个跨平台陷阱：WSL 装的 node_modules 在 Windows 侧不可用
 
@@ -332,7 +338,7 @@ config restore 1 2→ 先自动拍 pre_restore 快照(#3)，再还原；#3 可�
 `npm --prefix ui run build` 报 `'tsc' 不是内部或外部命令`。
 
 **根因**（两层）：
-1. Tauri 的 **debug 构建走 `devUrl: http://localhost:1420`**，必须有 Vite 在跑；
+1. Tauri 的 **debug 构建走 `devUrl: http://127.0.0.1:1420`**（早期写的是 `localhost`，会先解析到 `::1`），必须有 Vite 在跑；
    release 构建才用 `frontendDist`（`ui/dist`）。
 2. `ui/node_modules` 是在 **WSL 里用 Linux npm** 装的，`.bin/` 下是 Unix 符号链接，
    没有 `tsc.cmd` / `vite.cmd` 这些 Windows 垫片 → Windows 侧 npm 找不到可执行文件，
@@ -422,6 +428,11 @@ optional dependency，构建正常 876ms），但换别的依赖时可能要在
 1. 拉丁词加前缀通配 `"note"*` —— 解决"只打一半"
 2. FTS 之后若名额没满，再用 LIKE 补一轮 —— 解决"词在中间"（`lookup`→`nslookup`）
 3. 汉字不加 `*`：bigram 已是碎片，加前缀只会放大噪音
+
+> **已知副作用（测试看到的）**：LIKE 那一轮匹配的是 `lower(name)` 和 `lower(path)`，
+> 所以“改名后旧词不再命中”这个前提对**路径里的旧名**不成立（`crates/store/tests/m0.rs`
+> 的 `fts_is_updated_on_rename` 因此报红）。要么改成“旧名保留可检索”（改断言），
+> 要么 LIKE 只查 `name`（放弃按路径搜）。等定了再同步本节。
 
 **实测性能**（release）：
 * 638 条库：8~12ms

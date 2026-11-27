@@ -1,4 +1,4 @@
-# 验收清单（M0 + M1 + M1.6）
+# 验收清单（M0 + M1 + M1.6 + M2 + M2.5 + GUI）
 
 > 两部分：**自动冒烟**（26 项，30 秒）+ **手工验收**（需要你动手，覆盖自动脚本测不了的东西）。
 > 全程只在 `target\acceptance\` 下操作，不碰你的真实数据。
@@ -9,7 +9,7 @@
 
 ```powershell
 cd F:\toolkit
-cargo build --release      # 约 30~60 秒，产物 target\release\toolkit.exe（约 3.8 MB）
+cargo build --release      # 约 30~60 秒，产物 target\release\toolkit.exe（约 4.4 MB）
 ```
 
 ---
@@ -20,11 +20,12 @@ cargo build --release      # 约 30~60 秒，产物 target\release\toolkit.exe�
 powershell -ExecutionPolicy Bypass -File scripts\smoke.ps1
 ```
 
-预期最后三行：
+预期最后四行（不加 `-Keep` 时会多一行提示）：
 
 ```text
 通过 26 项，失败 0 项
 临时数据目录：F:\toolkit\target\acceptance\data
+（加 -Keep 可保留该目录以便自己翻看数据库/快照）
 冒烟验收通过。手工交互部分见 docs/05-acceptance.md
 ```
 
@@ -193,6 +194,9 @@ cargo run -p toolkit-gui
 - [ ] 窗口打开，顶部显示「已确认 / 待确认 / journal · 库大小」
 - [ ] `Ctrl+K` 聚焦搜索，输入「解压」列表实时过滤
 - [ ] 左栏点「待确认」→ 列表只剩草稿；点「按类型 · 命令行」→ 只剩 cli
+- [ ] 视图与类型**求交**：在「待确认」下点类型「脚本」，列表仍是待确认的脚本（不是空列表 + 计数 47）
+- [ ] 再点一次已选中的类型 → 取消类型筛选；侧栏标题右侧有「清除」按钮
+- [ ] 搜一个确实没有的词 → 空结果区提示「还有 N 条草稿未确认」并给「去待确认里看看」按钮
 - [ ] 选中一条 → 右栏显示版本/架构/厂商/来源/指纹
 - [ ] 按 `Enter` → 右栏出现完整命令行，**程序没有被启动**
 - [ ] 按 `Ctrl+Enter` → 真的启动，底部提示「已启动（pid=…）」
@@ -208,7 +212,7 @@ cargo run -p toolkit-gui
 - [ ] 再扫同一目录 → 提示「都已在库中（跳缓存 N）」而不是空白/无反应
 - [ ] 填带引号的路径 `"C:\Windows\System32\"` 也能扫（路径清洗）
 - [ ] 填一个不存在的目录 → 明确报「不是目录：…」而不是静默失败
-- [ ] `toolkit icon <工具> --out D:/tmp/x.bmp` 能生成可打开的图（排查用）
+- [ ] `toolkit icon <工具> D:/tmp/x.bmp` 能生成可打开的图（排查用；输出路径是**位置参数**，没有 `--out`）
 
 ---
 
@@ -219,12 +223,11 @@ cargo run -p toolkit-gui
 | AI 辅助（DeepSeek） | 未实现 | M4 才接；数据层只留了 `ai_cache`/`ai_usage` 表 |
 | 离线包仓 / U 盘零网络还原 | 未实现 | v1.1（`artifacts` 表已就绪） |
 | msstore / msi 自动安装 | 未实现 | D 级目前只出人工清单 |
-| GUI 图标 / 进度条 / 配置页 | 未实现 | M1.5b |
-| 冷启动耗时未正式测量 | 未做 | 需 1 万条库上实测 |
-| 图标提取 | 未实现 | `icon_key` 字段留着，M1.5 一起做 |
+| GUI 图标 / 扫描进度流 | ✅ 已实现 | M1.5b（图标、`tk://progress`、界面内扫描） |
+| GUI 配置页 / 设置页 | 未实现 | M1.5c |
+| 冷启动耗时未正式测量 | 未做 | 需 1 万条库上实测（M1.5b 的图标/进度部分已验收） |
 | WindowsApps 目录 | 部分跳过 | 系统权限原因读不到，报"失败 N 个文件"属正常 |
 | 盘符漂移自动重定位 | 未实现 | M2c（`volume_id`/`rel_path` 已入库） |
-| 盘符漂移自动重定位 | 未实现 | M2b（`volume_id`/`rel_path` 已入库） |
 | 提权启动 | 刻意不做 | 保持"永不自动提权" |
 
 ---
