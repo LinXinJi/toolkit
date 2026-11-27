@@ -42,7 +42,7 @@
 
 ## 2. 核心模型：五个阶段
 
-```
+```text
 Inventory(现有记录)  ──►  Provenance(来源)  ──►  Plan(差异计划)  ──►  Run(执行)  ──►  Verify(校验)
    换机导入 DB            扫描时/人工补齐         对比目标机实际       状态机可续        重扫+试启动
 ```
@@ -61,7 +61,7 @@ Tier 判定是**可被用户覆盖**的（有人就喜欢用 scoop 重装官方 
 ### 2.2 来源识别（Provenance Resolution）
 新机导入 DB 后，逐条尝试解析来源，优先级：
 
-```
+```text
 1. DB 里已有 install_sources        → 直接用（离线可用）
 2. 本地包管理器清单反查              → 读 scoop/choco 目录、winget list --output json
 3. 注册表 Uninstall 键 (ProductCode / UninstallString 的 URL 或包管理器路径)
@@ -81,7 +81,7 @@ Tier 判定是**可被用户覆盖**的（有人就喜欢用 scoop 重装官方 
 ## 3. 两条路线
 
 ### 3.1 在线复现（默认）
-```
+```text
 winget install --id 7zip.7zip -e --version 24.08 --silent --accept-package-agreements
 scoop install git@2.45.0
 choco install nodejs --version=20.11.0 -y
@@ -93,7 +93,7 @@ curl -L -o %TEMP%\x.exe <url> && certutil -hashfile x.exe SHA256 && x.exe /S
 - 中国网络环境：winget/官方源可能慢 → 允许配置镜像（`scoop` bucket 替换、`winget` 源替换），并支持"下载走代理，安装走直连"。
 
 ### 3.2 离线包仓（满足"U 盘换机、零网络"）
-```
+```text
 data/pkgs/<sha256>.exe        # 安装器原件，按内容哈希命名，天然去重
 data/pkgs/index.json          # 冗余索引，DB 损坏也能靠它救
 ```
@@ -202,7 +202,7 @@ CREATE TABLE hosts(
 
 ## 5. crates/install 设计
 
-```
+```text
 crates/install/
   adapters/{winget,scoop,choco,msstore,msi,url,zip,git}.rs
   resolver.rs      来源识别 + 匹配器（含 confidence 打分）
@@ -224,7 +224,7 @@ trait InstallerAdapter {
 ```
 
 ### 执行状态机
-```
+```text
 pending ─► running ─► ok
                    ├─► failed ──(retry ≤ 2, 换 channel 降级)──► ok | failed
                    └─► manual（需要点击的安装器 / 缺来源）
@@ -252,7 +252,7 @@ toolkit import --bundle tk.tkbundle.zip
 
 新机导入 DB → 自动跑一次 `resolve` → 进入**还原面板**：
 
-```
+```text
 ┌ 换机还原 ─────────────────────────────────────────────────┐
 │ 目标机 · 检测到 142 项记录 · 已安装 31 · 缺失 98 · 版本不同 13 │
 │ [全选 A 级(76)] [全选 A+B(95)] [仅勾选项] [手动模式]           │

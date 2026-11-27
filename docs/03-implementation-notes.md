@@ -7,7 +7,7 @@
 查询 `解压工具0000` 会命中所有含「解压」的 100+ 条（因为 `0000` 在 OR 里被稀释）。
 
 最终策略（`crates/core/src/text.rs::match_expr`）：
-```
+```text
 拉丁/数字词 → AND     "0000"
 汉字 bigram  → OR     ("解压" OR "压工" OR "工具")
 两组之间    → AND     "0000" AND ("解压" OR "压工" OR "工具")
@@ -70,7 +70,7 @@
 元数据覆盖率（638 个 System32 工具实测）：版本 **96.6%**、厂商 96%、
 描述 96%、头部指纹 100%。抽样正确性：
 
-```
+```text
 cmd.exe      cli  10.0.26100.9818  x64/console  Windows Command Processor
 notepad.exe  exe  10.0.26100.9818  x64/gui      Notepad
 curl.exe     cli  8.22.0           x64/console  The curl executable   signed:true

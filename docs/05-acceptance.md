@@ -22,7 +22,7 @@ powershell -ExecutionPolicy Bypass -File scripts\smoke.ps1
 
 预期最后三行：
 
-```
+```text
 通过 26 项，失败 0 项
 临时数据目录：F:\toolkit\target\acceptance\data
 冒烟验收通过。手工交互部分见 docs/05-acceptance.md
@@ -170,7 +170,7 @@ copy target\release\toolkit.exe F:\wiz\my-tool.exe    # 先造个假工具
 
 按这个格式贴给我，我不用再问一遍：
 
-```
+```powershell
 哪一项：[如 2.3 步骤 4]
 命令：  .\toolkit.exe --data-dir F:\accept-wiz add F:\wiz\my-tool.exe
 实际：  "将执行：my-tool.exe"（少了工作目录）

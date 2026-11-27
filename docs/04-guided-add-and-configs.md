@@ -22,7 +22,7 @@
 
 ## 2. 状态机
 
-```
+```text
                   ┌──────────── 拒绝（记录保留，可反悔重新确认）
                   ▼
 scan / AI ──► pending ──────► confirmed
@@ -46,7 +46,7 @@ scan / AI ──► pending ──────► confirmed
 
 `toolkit review`（GUI 里同一个流程）：
 
-```
+```text
 ┌ 待确认 128 条 ──────────────────────────────────────────────┐
 │ [3/128] cmd.exe                                            │
 │   版本 10.0.26100.9818   x64/console   签名 ✓  3.2 MB       │
@@ -85,7 +85,7 @@ scan / AI ──► pending ──────► confirmed
 
 第 7 步必须明确列出副作用，例如：
 
-```
+```text
 将写入：
   tools:            1 条新记录（pending→confirmed）
   tool_configs:     2 条登记
@@ -118,7 +118,7 @@ scan / AI ──► pending ──────► confirmed
 3. 仍可快照（你自己机器上），但快照文件名后缀 `.secret.bak` 并在 UI 上加红标
 
 ### 5.3 快照存放
-```
+```text
 data/configs/<tool_uid>/<config_id>/1795743843036-manual.bak
 ```
 - 全部在便携 `data/` 里，随盘走、可离线还原（你选的方案）

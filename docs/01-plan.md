@@ -31,7 +31,7 @@
 
 ## 2. 总体架构
 
-```
+```text
 ┌──────────────────────────────────────────────────────────┐
 │  ui/  React + TS + Vite + Tailwind                        │
 │      列表 / 详情 / 搜索 / 文档预览 / 设置 / AI 对话          │
@@ -250,12 +250,12 @@ CREATE VIRTUAL TABLE docs_fts USING fts5(
 ## 5. 可移植性设计（这是本项目的差异化点，必须一开始就定死）
 
 ### 5.1 模式判定
-```
+```text
 --portable 参数 > exe 同级存在 toolbox.portable 标记文件 > exe 目录可写 → 便携模式
 否则 → 安装模式（%LOCALAPPDATA%\Toolkit）
 ```
 便携模式数据布局：
-```
+```text
 Toolkit.exe
 toolbox.portable            (空标记文件)
 data/toolkit.db
@@ -310,7 +310,7 @@ trait Scanner { fn kind(&self)->RootKind; fn scan(&self, ctx:&ScanCtx) -> Result
 | `PackageManager` | scoop / choco / winget 目录约定 | 直接读清单，不调用外部命令 |
 
 ### 6.2 探测（probe）—— 版本与元信息的优先级管线
-```
+```text
 PE 版本资源(VS_FIXEDFILEINFO/StringFileInfo)   ← 首选，纯读不执行
   ↓ 无
 文件属性(FileDescription/CompanyName)
@@ -378,7 +378,7 @@ trait AiProvider {
 
 ## 8. 目录结构
 
-```
+```text
 F:/toolkit/
 ├─ Cargo.toml                  # workspace
 ├─ crates/
