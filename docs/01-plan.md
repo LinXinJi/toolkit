@@ -12,7 +12,7 @@
 
 ### 目标（v1.0 验收口径）
 | 指标 | 目标值 |
-|---|---|
+| --- | --- |
 | 单文件/单目录分发 | 免安装，解压即用，`exe + data/` 可整体拷到 U 盘 |
 | 冷启动到可交互 | ≤ 500 ms（1 万条记录库） |
 | 搜索响应（输入→出结果） | ≤ 30 ms（1 万条，含中文 2 字查询） |
@@ -70,7 +70,7 @@
 ## 3. 技术选型
 
 | 层 | 选择 | 理由 |
-|---|---|---|
+| --- | --- | --- |
 | 壳 | Tauri 2 | 单文件 8~15 MB，Rust 侧做重活，IPC 零拷贝友好 |
 | DB | SQLite 3.45+（`rusqlite` `bundled`）| 单文件、WAL、FTS5、零部署；`bundled` 保证跨平台行为一致 |
 | 搜索 | FTS5（`unicode61` + 自建中文 bigram 列）| 纯 FTS 中文 2 字查询是坑，bigram 预分词可解，比 trigram 更省空间 |
@@ -266,7 +266,7 @@ data/backup/                (VACUUM INTO 快照，保留 3 份)
 
 ### 5.2 介质自适应（便携 = 一定会有人在 U 盘/网络盘上跑）
 | 场景 | 检测 | 策略 |
-|---|---|---|
+| --- | --- | --- |
 | NTFS/APFS 本地盘 | 默认 | `WAL` + `synchronous=NORMAL` |
 | FAT32 / exFAT（U 盘） | 卷信息 | 降级 `journal_mode=TRUNCATE`（WAL 依赖共享内存，跨机器不安全），`synchronous=FULL`，事务批量调小 |
 | 网络盘 / UNC | 路径前缀 + 卷类型 | 警告 + 提供"缓存到本地，仅同步导出"模式 |
@@ -300,7 +300,7 @@ Windows 上 Tauri 依赖系统 WebView2。便携版策略：
 trait Scanner { fn kind(&self)->RootKind; fn scan(&self, ctx:&ScanCtx) -> Result<Vec<Candidate>>; }
 ```
 | 扫描器 | 来源 | 备注 |
-|---|---|---|
+| --- | --- | --- |
 | `UninstallRegistry` | `HKLM/HKCU ...\Uninstall` + `WOW6432Node` | DisplayName/Version/InstallLocation/DisplayIcon 全在，质量最高 |
 | `AppPaths` | `...\CurrentVersion\App Paths` | 可执行命令 |
 | `PathEnv` | `%PATH%` 各目录 | 只看一层，用于识别 CLI（git、node…）|
@@ -347,7 +347,7 @@ trait AiProvider {
 内置适配器：`openai-compatible`（默认，支持自定义 base_url，覆盖绝大多数国产/自建网关）、`anthropic`、`ollama`（本地 http）、`offline`（纯本地降级实现）。
 
 | 能力 | 输入 | 产物 | 离线降级 |
-|---|---|---|---|
+| --- | --- | --- | --- |
 | 描述补全 | 路径+文件名+PE 字段+README 片段 | 20 字中文描述、3 个标签、分类建议 | 规则模板 + 文件名清洗 |
 | 自然语言检索 | 用户 query | **查询 DSL**（不是直接出结果） | 关键词正则 → DSL |
 | 文档摘要 / 问答 | 文档分块 | 摘要、要点、相关命令 | FTS 高亮片段 |
@@ -468,7 +468,7 @@ F:/toolkit/
 ## 10. 风险与对策
 
 | 风险 | 影响 | 对策 |
-|---|---|---|
+| --- | --- | --- |
 | WebView2 缺失 | 便携版打不开 | bootstrapper 提示 + 单独离线版产物（§5.5） |
 | 杀软误报（Rust 加壳/单文件） | 分发受阻 | 不用 UPX；申请签名证书；提供 hash 与源码构建说明 |
 | U 盘 FAT32 WAL 损坏 | 数据丢失 | 介质自适应 + 每次启动前 `integrity_check`（快速模式）+ 每日 `VACUUM INTO` 快照 |

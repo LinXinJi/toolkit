@@ -9,7 +9,7 @@
 
 ### 能做到的
 | 能力 | 可行性 | 说明 |
-|---|---|---|
+| --- | --- | --- |
 | 全量还原（一次性装回所有工具） | ✅ | 有来源记录的走自动化，无来源的进人工清单 |
 | 按需还原（只装勾选的/某个清单/某个标签） | ✅ | `--only` / profile / 交互勾选 |
 | 版本锁定还原（装回原来的版本，不是最新版） | ⚠️ 部分 | 依赖源站是否还托管旧版；有离线包则可 100% 锁定 |
@@ -24,7 +24,7 @@
 一台典型开发机上的工具分布大致是：
 
 | 来源 | 占比 | 自动化程度 |
-|---|---|---|
+| --- | --- | --- |
 | winget / scoop / choco 装 | 55~75% | 全自动 |
 | 官方下载的 exe/msi（有 URL 记录） | 10~20% | 全自动下载 + 静默装（部分需点下一步） |
 | 绿色/便携 zip | 5~15% | 自动下载解压；无 URL 的只能靠离线包 |
@@ -49,7 +49,7 @@ Inventory(现有记录)  ──►  Provenance(来源)  ──►  Plan(差异�
 
 ### 2.1 可重建性分级（Tier）—— 界面上用这个给每个工具打色
 | Tier | 含义 | 典型特征 | 执行方式 |
-|---|---|---|---|
+| --- | --- | --- | --- |
 | **A** | 包管理器可复现 | 有 winget id / scoop 包名 / choco 包名 | `winget install --id X -e --version Y --silent` 等，全自动 |
 | **B** | 官方下载可复现 | 有 URL + 版本（有 sha256 更佳） | 下载 → 校验 → 静默装 → 失败则弹交互安装 |
 | **C** | 便携包可复现 | zip/绿色版，有 URL 或本地离线包 | 下载/取包 → 校验 → 解压到目标目录 → 写回路径 |
@@ -286,7 +286,7 @@ toolkit import --bundle tk.tkbundle.zip
 原 M2 之后插入 **M2.5 溯源与还原**（约 2 周），并把"来源采集"提前塞进 M1/M2（成本很低，扫描时顺手记录，但决定了后续上限）：
 
 | 阶段 | 增量内容 | 增量工期 |
-|---|---|---|
+| --- | --- | --- |
 | M1/M2（+0.5 周） | 扫描时顺手把 `Uninstall` 键、包管理器目录、URL 记录进 `install_sources` | +3~4 天 |
 | **M2.5（新）** | `crates/install`：adapters(winget/scoop/choco) + resolver + planner + executor 状态机 + 差异面板 + CLI restore | 1.5~2 周 |
 | M2.5b（可延后 v1.1） | 离线包仓 `artifacts` + bundle 导入导出 + 匹配器 ML/AI 增强 | +1 周 |
@@ -296,10 +296,11 @@ toolkit import --bundle tk.tkbundle.zip
 
 ---
 
-## 9. 清单文件示例（YAML，可读、可进 git、可手改）
+## 9. 清单文件示例（`toolkit.manifest/v1`，JSON）
 
-```yaml
-schema: toolkit.manifest/v1
+```json
+{
+  "schema": "toolkit.manifest/v1",
 exported: 2026-06-18T10:22:00+08:00
 host: { name: AIR-DESKTOP, os: Windows 11 23H2, arch: x64 }
 tools:
@@ -321,4 +322,9 @@ tools:
     note: '内网 git，需手动 clone 并 cmake 编译；旧机路径 D:\tools\flasher'
 ```
 
-`toolkit restore --manifest this.yaml` 可在**任何机器**（包括没装 GUI 的 CI/服务器）直接执行。
+> 实现说明：v1 落地为 **JSON**（结构与本例一致，仅编码不同）。原因：不引入已停止维护的
+> YAML 库，且 JSON 手改不会像 YAML 那样被缩进坑到。它依然可进 git、可 diff、可手改。
+> 读取时按 `schema` 字段校验，不认识的 schema 直接拒绝。
+
+用 `toolkit export` 生成、`toolkit import manifest.json` 把来源补回库
+（只补来源，不新建工具、不改确认状态）。

@@ -13,14 +13,14 @@
 ## 当前进度
 
 | 阶段 | 状态 |
-|---|---|
+| --- | --- |
 | M0 地基（workspace / DB 迁移 / 便携判定 / 介质自适应 / 单写者 actor / CLI） | ✅ 完成 |
 | M1 索引内核（PE 解析 / 目录扫描 / 增量指纹 / 中文 FTS / DSL） | ✅ 完成 |
 | M1.6 受控导入（审核队列 / 7 步向导 / 配置管理：登记·快照·diff·还原） | ✅ 完成 |
 | M1.5 Tauri GUI（工具型三栏 UI + IPC） | ⬜ 待开始 |
 | M2 发现与启动（注册表 / App Paths / PATH / 启动器） | ✅ 完成 |
 | M2b 开始菜单 .lnk / UWP / 盘符漂移重定位 | ⬜ |
-| M2.5 溯源与换机还原 | ⬜ |
+| M2.5 换机还原（计划/执行/续跑/清单导入导出） | ✅ 完成 |
 | M3 文档 · M4 AI(DeepSeek) · M5 打磨 | ⬜ |
 
 ## 构建与运行
@@ -35,6 +35,9 @@ cargo build --release
 ./target/release/toolkit.exe review                        # 审核扫描产生的草稿
 ./target/release/toolkit.exe launch curl --capture -- --version   # 真正启动并捕获输出
 ./target/release/toolkit.exe sources curl                   # 看记录的安装来源（换机还原用）
+./target/release/toolkit.exe restore                        # 换机还原计划（只出计划，不执行）
+./target/release/toolkit.exe export                         # 导出人读清单 manifest.json
+./target/release/toolkit.exe import manifest.json           # 换机后把来源补回库
 ./target/release/toolkit.exe config list                   # 看登记的配置文件
 ./target/release/toolkit.exe config snapshot <id>          # 拍快照
 ./target/release/toolkit.exe config diff <id>               # 最近快照 → 当前
@@ -94,5 +97,6 @@ crates/store      SQLite：迁移 / 单写者 actor / 读连接池 / FTS / 仓�
 crates/discover   目录扫描器 + 增量指纹（walk → probe → store 三段流水线）
 crates/launch     启动器：LaunchSpec → 真实进程（含输出捕获与启动历史）
 crates/config     配置文件管理：登记/快照/diff/还原/敏感掩码/候选探测
+crates/install    换机还原：差异计划/适配器(winget·scoop·choco)/可续执行/清单导入导出
 cli               toolkit 命令行（main + wizard 向导/审核 + configcmd）
 ```

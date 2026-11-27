@@ -783,6 +783,144 @@ fn map_snapshot(row: &Row<'_>) -> rusqlite::Result<ConfigSnapshot> {
     })
 }
 
+
+// ── 换机还原（docs/02）────────────────────────────────────────────────────
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct RestoreItemRow {
+    pub run_id: i64,
+    pub tool_id: i64,
+    pub ord: i64,
+    pub action: String,
+    pub channel: Option<String>,
+    pub reference: Option<String>,
+    pub resolved_version: Option<String>,
+    pub status: String,
+    pub exit_code: Option<i32>,
+    pub log: Option<String>,
+    pub started: Option<i64>,
+    pub finished: Option<i64>,
+}
+
+pub fn insert_restore_run(
+    conn: &Connection,
+    mode: &str,
+    total: i64,
+    host: &str,
+    os: &str,
+    ts: i64,
+) -> Result<i64> {
+    conn.execute(
+        "INSERT INTO restore_runs(mode, started, host, os, total, ok, skipped, failed, manual, status)
+         VALUES(?1,?2,?3,?4,?5,0,0,0,0,'running')",
+        params![mode, ts, host, os, total],
+    )?;
+    Ok(conn.last_insert_rowid())
+}
+
+pub fn insert_restore_item(conn: &Connection, i: &RestoreItemRow) -> Result<()> {
+    conn.execute(
+        "INSERT INTO restore_items(run_id, tool_id, ord, action, channel, ref, resolved_version,
+            status, exit_code, log, started, finished)
+         VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12)",
+        params![
+            i.run_id, i.tool_id, i.ord, i.action, i.channel, i.reference, i.resolved_version,
+            i.status, i.exit_code, i.log, i.started, i.finished
+        ],
+    )?;
+    Ok(())
+}
+
+/// 更新单项状态；log 只保留尾部 8KB，防止大输出撑爆库
+#[allow(clippy::too_many_arguments)]
+pub fn update_restore_item(
+    conn: &Connection,
+    run_id: i64,
+    tool_id: i64,
+    status: &str,
+    exit_code: Option<i32>,
+    log: &str,
+    started: Option<i64>,
+    finished: Option<i64>,
+) -> Result<()> {
+    let tail = if log.len() > 8192 {
+        &log[log.len() - 8192..]
+    } else {
+        log
+    };
+    conn.execute(
+        "UPDATE restore_items SET status=?3, exit_code=?4, log=?5,
+            started=coalesce(?6, started), finished=?7
+         WHERE run_id=?1 AND tool_id=?2",
+        params![run_id, tool_id, status, exit_code, tail, started, finished],
+    )?;
+    Ok(())
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn finish_restore_run(
+    conn: &Connection,
+    run_id: i64,
+    ok: i64,
+    failed: i64,
+    manual: i64,
+    skipped: i64,
+    status: &str,
+    ts: i64,
+    note: Option<&str>,
+) -> Result<()> {
+    conn.execute(
+        "UPDATE restore_runs SET finished=?2, ok=?3, failed=?4, manual=?5, skipped=?6,
+            status=?7, note=coalesce(?8, note) WHERE id=?1",
+        params![run_id, ts, ok, failed, manual, skipped, status, note],
+    )?;
+    Ok(())
+}
+
+pub fn list_restore_items(conn: &Connection, run_id: i64) -> Result<Vec<RestoreItemRow>> {
+    let mut stmt = conn.prepare(
+        "SELECT run_id, tool_id, ord, action, channel, ref, resolved_version, status,
+                exit_code, log, started, finished
+         FROM restore_items WHERE run_id=?1 ORDER BY ord",
+    )?;
+    let rows = stmt.query_map(params![run_id], |r| {
+        Ok(RestoreItemRow {
+            run_id: r.get(0)?,
+            tool_id: r.get(1)?,
+            ord: r.get(2)?,
+            action: r.get(3)?,
+            channel: r.get(4)?,
+            reference: r.get(5)?,
+            resolved_version: r.get(6)?,
+            status: r.get(7)?,
+            exit_code: r.get::<_, Option<i64>>(8)?.map(|v| v as i32),
+            log: r.get(9)?,
+            started: r.get(10)?,
+            finished: r.get(11)?,
+        })
+    })?;
+    let mut out = Vec::new();
+    for r in rows {
+        out.push(r?);
+    }
+    Ok(out)
+}
+
+/// 全部已确认工具（还原计划用；默认只取有路径的）
+pub fn list_confirmed(conn: &Connection, limit: usize) -> Result<Vec<Tool>> {
+    let sql = format!(
+        "SELECT {TOOL_COLS} FROM tools t WHERE t.review_state='confirmed' \
+         ORDER BY t.name LIMIT ?1"
+    );
+    let mut stmt = conn.prepare(&sql)?;
+    let rows = stmt.query_map(params![limit.max(1) as i64], map_tool)?;
+    let mut out = Vec::new();
+    for r in rows {
+        out.push(r?);
+    }
+    Ok(out)
+}
+
 fn map_tool(row: &Row<'_>) -> rusqlite::Result<Tool> {
     let launch_spec_json: String = row.get(8)?;
     let kind: String = row.get(3)?;

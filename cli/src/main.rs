@@ -108,6 +108,37 @@ enum Cmd {
         /// 工具 id 或名字
         tool: String,
     },
+    /// 换机还原：生成计划 / 执行安装
+    Restore {
+        /// 只处理名字/路径匹配该串的工具
+        #[arg(long)]
+        only: Option<String>,
+        /// 只处理等级 <= 该值（例如 A 只用包管理器）
+        #[arg(long)]
+        tier: Option<String>,
+        /// 只出人工清单，不做自动安装
+        #[arg(long)]
+        manual_only: bool,
+        /// 把"路径已存在"的也列出来（默认视为已装跳过）
+        #[arg(long)]
+        include_present: bool,
+        /// 真正执行安装（不加就是只出计划）
+        #[arg(long)]
+        yes: bool,
+        /// 续跑某次未完成的还原
+        #[arg(long)]
+        resume: Option<i64>,
+    },
+    /// 导出人读清单（可进 git、可带走的还原依据）
+    Export {
+        /// 输出路径，默认 data/manifest.json
+        out: Option<PathBuf>,
+    },
+    /// 导入清单：只把来源补进库，不新建工具、不改确认状态
+    Import {
+        /// 清单路径
+        manifest: PathBuf,
+    },
     /// 列出工具（按常用度排序）
     List {
         #[arg(short, long, default_value_t = 30)]
@@ -195,6 +226,24 @@ fn main() -> Result<()> {
             dry_run,
         } => launch(&store, &tool, args, capture, dry_run),
         Cmd::Sources { tool } => sources(&store, &tool),
+        Cmd::Restore {
+            only,
+            tier,
+            manual_only,
+            include_present,
+            yes,
+            resume,
+        } => restore(
+            &store,
+            only,
+            tier,
+            manual_only,
+            include_present,
+            yes,
+            resume,
+        ),
+        Cmd::Export { out } => export_manifest(&store, &data, out),
+        Cmd::Import { manifest } => import_manifest(&store, manifest),
         Cmd::List { limit } => {
             let q = SearchQuery {
                 limit,
@@ -691,5 +740,156 @@ fn sources(store: &Store, key: &str) -> Result<()> {
         }
     }
     println!("\n等级说明：A 包管理器可复现 / B 官方 URL / C 便携包 / D msi·商店 / E 仅人工");
+    Ok(())
+}
+
+
+// ── M2.5：换机还原 ────────────────────────────────────────────────────────
+
+#[allow(clippy::too_many_arguments)]
+fn restore(
+    store: &Store,
+    only: Option<String>,
+    tier: Option<String>,
+    manual_only: bool,
+    include_present: bool,
+    yes: bool,
+    resume: Option<i64>,
+) -> Result<()> {
+    let adapters = toolkit_install::adapters::detect_adapters();
+    if resume.is_none() {
+        if adapters.is_empty() {
+            println!("本机没有可用的包管理器（winget / scoop / choco 都没探测到）");
+            println!("下面的计划里所有可自动安装项都会失败 —— 建议先只出人工清单。");
+        } else {
+            let names: Vec<&str> = adapters.iter().map(|a| a.channel()).collect();
+            println!("可用包管理器：{}", names.join(", "));
+        }
+    }
+
+    let opts = toolkit_install::ExecOptions {
+        dry_run: !yes,
+        stop_on_error: false,
+    };
+
+    if let Some(run_id) = resume {
+        println!("续跑还原运行 #{run_id}（只处理 pending 项）…\n");
+        let sum = toolkit_install::resume(store, run_id, &adapters, &opts, |item, out| {
+            print_restore_item(item, out);
+        })?;
+        println!("\n{}", sum.line());
+        return Ok(());
+    }
+
+    let filter = toolkit_install::PlanFilter {
+        only,
+        tier_max: tier.as_deref().and_then(|t| t.chars().next()),
+        include_present,
+        manual_only,
+    };
+    let plan = toolkit_install::build_plan(store, &filter)?;
+    if plan.items.is_empty() {
+        println!("没有需要还原的工具（库里已确认的工具都在这台机器上？）。");
+        return Ok(());
+    }
+
+    println!("\n{}", plan.summary());
+    if let Some((t, n)) = plan.tier_histogram().first() {
+        let mut s = format!("可自动安装按等级：{t} {n}");
+        for (t2, n2) in plan.tier_histogram().iter().skip(1) {
+            s.push_str(&format!(" · {t2} {n2}"));
+        }
+        println!("{s}");
+    }
+    println!();
+
+    for item in &plan.items {
+        print_restore_item(item, None);
+    }
+
+    if !yes {
+        println!("\n(仅出计划，未执行。加 --yes 才会真的安装。)");
+        return Ok(());
+    }
+    if plan.count(toolkit_install::Action::Install) == 0 {
+        println!("\n没有可自动安装的项 —— 上面「人工」列表需要你自己装。");
+        return Ok(());
+    }
+
+    println!("\n开始执行…");
+    let sum = toolkit_install::execute(store, &plan, &adapters, &opts, |item, out| {
+        if let Some(o) = out {
+            let mark = if o.ok { "✔" } else { "✘" };
+            println!("  {mark} {:<24} {}", truncate(&item.name, 22), o.command_line);
+        }
+    })?;
+    println!("\n{}", sum.line());
+    if let Some(id) = sum.run_id {
+        println!("运行记录 #{id}（中断可用 `toolkit restore --resume {id}` 续跑）");
+    }
+    if sum.failed > 0 {
+        println!("有 {} 项失败，人工清单见上；用 `toolkit restore --manual-only` 可只看人工部分。", sum.failed);
+    }
+    Ok(())
+}
+
+fn print_restore_item(item: &toolkit_install::PlanItem, out: Option<&toolkit_install::AdapterOutcome>) {
+    let act = match item.action {
+        toolkit_install::Action::Install => "安装",
+        toolkit_install::Action::Manual => "人工",
+        toolkit_install::Action::Skip => "跳过",
+    };
+    let channel = item.channel.clone().unwrap_or_else(|| "-".into());
+    let ver = item
+        .resolved_version
+        .clone()
+        .or_else(|| item.recorded_version.clone())
+        .unwrap_or_else(|| "-".into());
+    if out.is_none() {
+        println!(
+            "  {act:<3} {:<2} {:<8} {:<22} {:<10} {}",
+            item.tier,
+            channel,
+            truncate(&item.name, 20),
+            truncate(&ver, 9),
+            item.reason
+        );
+    }
+}
+
+fn export_manifest(store: &Store, data: &DataDir, out: Option<PathBuf>) -> Result<()> {
+    let path = out.unwrap_or_else(|| data.root.join("manifest.json"));
+    let m = toolkit_install::manifest::export(store)?;
+    toolkit_install::manifest::write(&path, &m)?;
+    println!("已导出 {} 个工具 → {}", m.tools.len(), path.display());
+    let mut by_tier: std::collections::BTreeMap<String, usize> = std::collections::BTreeMap::new();
+    for t in &m.tools {
+        *by_tier.entry(t.tier.clone()).or_default() += 1;
+    }
+    for (tier, n) in by_tier {
+        println!("  等级 {tier}: {n} 个");
+    }
+    println!("\n提示：这份清单可以进 git；换机后 `toolkit import --manifest <路径>` 即可把来源补回来。");
+    Ok(())
+}
+
+fn import_manifest(store: &Store, path: PathBuf) -> Result<()> {
+    let m = toolkit_install::manifest::read(&path)
+        .with_context(|| format!("读取清单失败: {}", path.display()))?;
+    println!(
+        "清单来自 {} / {}，导出时间 {}，共 {} 个工具",
+        m.host.name,
+        m.host.os,
+        toolkit_platform::fmt_ms(m.exported),
+        m.tools.len()
+    );
+    let rep = toolkit_install::manifest::import_sources(store, &m)?;
+    println!("\n匹配到 {} 个已有工具，补入来源 {} 条", rep.matched, rep.sources_added);
+    if !rep.unmatched.is_empty() {
+        println!("未匹配 {} 个（库里没有同名/同 uid 的工具，未做任何改动）：", rep.unmatched.len());
+        for n in rep.unmatched.iter().take(20) {
+            println!("  · {n}");
+        }
+    }
     Ok(())
 }

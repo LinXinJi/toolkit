@@ -29,7 +29,7 @@
 **当前能做的**（CLI 全部可用）：
 
 | 能力 | 命令 |
-|---|---|
+| --- | --- |
 | 扫描目录批量发现工具（结果进待确认队列） | `scan` |
 | 向导式手工添加一个工具（7 步逐步确认） | `add` |
 | 审核扫描/AI 产生的草稿 | `review` |
@@ -37,13 +37,16 @@
 | 从注册表自动发现已装软件（含安装来源） | `discover` |
 | 启动工具并捕获输出 | `launch` |
 | 查看某工具的安装来源（换机还原用） | `sources` |
+| 换机还原：生成计划、按需/全量装回 | `restore` |
+| 导出人读清单 / 换机后补回来源 | `export` `import` |
 | 登记配置文件、快照、diff、还原 | `config` |
 | 热备份数据库 | `backup` |
 | 看数据目录/介质/journal 决策 | `doctor` |
 
 **不是**（别期待）：
 
-- ❌ 不是软件安装器/升级器（换机还原在 M2.5，未实现）
+- ⚠️ 换机还原只覆盖 **A 级（包管理器）** 自动安装；D 级 msi/商店与 E 级自编译工具只出人工清单
+- ❌ 不做日常升级管理（"把已装的都升到最新"不在范围内）
 - ❌ 没有图形界面（Tauri GUI 在 M1.5，未实现）
 - ❌ 没有 AI（DeepSeek 接入在 M4，未实现；数据库表已预留）
 - ❌ 不会解析开始菜单 `.lnk` / UWP（M2b），也不会做盘符漂移自动重定位（M2b）
@@ -93,7 +96,7 @@ D:\Toolkit\
 判定顺序（先命中先赢，`doctor` 会打印命中的原因）：
 
 | 优先级 | 条件 | 数据目录 | 模式显示 |
-|---|---|---|---|
+| --- | --- | --- | --- |
 | 1 | 环境变量 `TOOLKIT_DATA_DIR` | 该路径 | `overridden`（环境变量） |
 | 2 | 命令行 `--data-dir <路径>` | 该路径 | `overridden`（--data-dir 参数） |
 | 3 | 命令行 `--portable` | `exe同级\data` | `portable`（--portable 参数） |
@@ -119,7 +122,7 @@ D:\Toolkit\toolkit.exe doctor
 ```
 
 | 介质 | journal | 同步级别 | 原因 |
-|---|---|---|---|
+| --- | --- | --- | --- |
 | 本地 NTFS / ReFS | `WAL` | NORMAL | 最快，掉电最多丢最后一个事务 |
 | FAT32 / exFAT | `TRUNCATE` | FULL | WAL 依赖共享内存文件，这些文件系统不支持 |
 | 可移动介质（U 盘，即使是 NTFS） | `TRUNCATE` | FULL | 拔盘不会留下 `-shm` 脏状态 |
@@ -190,7 +193,7 @@ python -c "import sqlite3;print(sqlite3.connect(r'D:\Toolkit\data\toolkit.db').e
 逐步说明每步在干什么、该输入什么：
 
 | 步 | 标题 | 你要做什么 | 直接回车的效果 |
-|---|---|---|---|
+| --- | --- | --- | --- |
 | 1 | 确认路径 | 看路径/大小/是否已存在 | 保持当前路径 |
 | 2 | PE 静态信息 | 看架构、GUI/CLI、版本、签名、指纹；只想改版本就在这里输入 | 采用 PE 里的版本 |
 | 3 | 名称与描述 | 选"文件名"还是"产品名"作显示名；可写一句话描述 | 用文件名作名称 |
@@ -280,7 +283,7 @@ C:\Program Files    seen 42812  tools 718  cached 0  1802 ms
 按键含义：
 
 | 键 | 作用 |
-|---|---|
+| --- | --- |
 | `a` | 确认这一条 → 进入正式库，立刻可搜 |
 | `r` | 拒绝 → 打上墓碑，**以后重扫不会再冒出来** |
 | `s` / 其他 | 跳过这一条（仍是待确认） |
@@ -348,7 +351,7 @@ C:\Program Files    seen 42812  tools 718  cached 0  1802 ms
 三个来源的选择：
 
 | 开关 | 来源 | 质量 | 建议 |
-|---|---|---|---|
+| --- | --- | --- | --- |
 | `--registry` | 卸载信息表 | 最高（有版本/厂商/安装位置） | **首选** |
 | `--app-paths` | `App Paths` | 高（只有路径） | 补充命令行工具 |
 | `--path` | `%PATH%` 各目录 | 量最大但噪声多（System32 几百个） | 想找 CLI 时用 |
@@ -411,6 +414,75 @@ GUI 程序不要加 `--capture`（那样会卡住等它退出）：
 
 每次启动都会写 `launches` 表（args/pid/退出码/耗时）并刷新 `use_score`，
 所以用得多的工具以后会排在 `list` 前面。
+
+---
+
+### 工作流 F：换机还原（按需或全量装回来）
+
+场景：你把 `D:\Toolkit` 整个拷到新机器（或只带了 `manifest.json`）。
+
+**1) 先看这台机器缺什么**（默认只出计划，绝不动手）：
+
+```powershell
+.\toolkit.exe restore
+```
+```text
+可用包管理器：winget, choco
+
+共 5 项：可自动安装 1 · 需人工 4 · 已存在跳过 0
+可自动安装按等级：A 1
+
+  人工  E  -        串口调试助手00001            2.1.1      没有任何安装来源记录，只能人工装
+  安装  A  winget   解压工具00000              24.08      路径不存在；来源 winget/A（置信度 0.95）
+
+(仅出计划，未执行。加 --yes 才会真的安装。)
+```
+
+判据很直接：**记录里的路径在这台机器上不存在** 就是"缺"，再看有没有可复现的来源。
+
+**2) 按需装**：
+
+```powershell
+.\toolkit.exe restore --only 7z        # 只装名字匹配 7z 的
+.\toolkit.exe restore --tier A         # 只装包管理器能装回来的（最安全）
+.\toolkit.exe restore --manual-only    # 只产出人工待办清单
+```
+
+**3) 真装**（`--yes` 才是执行）：
+
+```powershell
+.\toolkit.exe restore --tier A --yes
+```
+```text
+开始执行…
+  ✔ 解压工具00000           winget install --id 7zip.7zip -e --silent --accept-package-agreements --accept-source-agreements --version 24.08
+
+计划 5 项 → 成功 1 · 失败 0 · 人工 4 · 跳过 0（8214 ms）
+运行记录 #1（中断可用 `toolkit restore --resume 1` 续跑）
+```
+
+**4) 中断了续跑**：装到一半关窗口/断网都没关系，每项状态都落库了：
+
+```powershell
+.\toolkit.exe restore --resume 1
+```
+
+**5) 只带清单也能走**（数据库没带过来时）：
+
+```powershell
+# 老机器上导出
+.\toolkit.exe export                      # → data\manifest.json
+# 新机器上先扫一遍建库，再导入清单补来源
+.\toolkit.exe discover --registry
+.\toolkit.exe import manifest.json
+.\toolkit.exe restore
+```
+
+> `import` 的边界：**只补来源，不新建工具、不改确认状态**。
+> 匹配不上（库里没有同名/同 uid 的工具）的会逐条列出来，绝不静默丢弃。
+
+**安全机制**：命令一律以参数数组传给包管理器（不拼 shell 字符串）；
+每项执行前打印完整命令行；失败项保留尾部 8KB 日志；提权永远由包管理器自己弹。
 
 ---
 
@@ -526,7 +598,7 @@ api_key = ****（已掩码）
 全局参数（任何子命令都能用，放在子命令前后都行）：
 
 | 参数 | 说明 |
-|---|---|
+| --- | --- |
 | `--data-dir <DIR>` | 指定数据目录 |
 | `--portable` | 强制便携模式 |
 | `-v` / `-vv` | `info` / `debug` 日志（输出到 stderr） |
@@ -569,7 +641,7 @@ db_uuid    46a7e4606d344cc9ea21ac9b
 ```
 
 | 参数 | 说明 |
-|---|---|
+| --- | --- |
 | `--name` | 预设显示名（向导里作为默认值；带 `--yes` 时直接写入） |
 | `--version` | 仅 `--yes` 模式生效 |
 | `--desc` | 仅 `--yes` 模式生效 |
@@ -586,7 +658,7 @@ db_uuid    46a7e4606d344cc9ea21ac9b
 ```
 
 | 参数 | 说明 |
-|---|---|
+| --- | --- |
 | `--source` | 只处理来源包含该串的（例：`"scan:C:\Windows"`） |
 | `--accept-all` | 不交互，全部确认 |
 
@@ -601,7 +673,7 @@ db_uuid    46a7e4606d344cc9ea21ac9b
 ```
 
 | 参数 | 说明 |
-|---|---|
+| --- | --- |
 | `-d, --depth N` | 递归深度；`1` = 只看直接子项 |
 | `-f, --force` | 忽略指纹缓存，全部重新探测 |
 | `--dry-run` | 只统计，不写库（**调性能/看规模先跑这个**） |
@@ -653,7 +725,7 @@ db_uuid    46a7e4606d344cc9ea21ac9b
 ```
 
 | 子命令 | 用法 | 说明 |
-|---|---|---|
+| --- | --- | --- |
 | `add` | `config add <工具> <路径> [--label L] [--sensitive]` | 登记配置；工具可写 id 或名字 |
 | `list` | `config list [工具]` | 不写工具时列出所有已确认工具的配置 |
 | `show` | `config show <id> [--raw]` | 预览；敏感内容默认掩码 |
@@ -684,7 +756,7 @@ db_uuid    46a7e4606d344cc9ea21ac9b
 不带任何开关 = 三个来源全跑。产物一律是 `pending` 草稿。
 
 | 参数 | 说明 |
-|---|---|
+| --- | --- |
 | `--registry` | 卸载信息表（HKLM/HKCU + WOW6432Node），信息最全 |
 | `--app-paths` | 注册表 App Paths，补充命令行工具 |
 | `--path` | `%PATH%` 所有目录（每个只看一层） |
@@ -702,7 +774,7 @@ scoop/choco 目录特征 → `A`、msi ProductCode → `D`、官网 URL → `B`�
 ```
 
 | 参数 | 说明 |
-|---|---|
+| --- | --- |
 | `--dry-run` | 只打印命令行，不执行 |
 | `--capture` | 等它结束并收走 stdout/stderr（**只用于 CLI 工具**） |
 
@@ -717,6 +789,48 @@ scoop/choco 目录特征 → `A`、msi ProductCode → `D`、官网 URL → `B`�
 ```
 
 显示渠道、等级（A~E）、置信度、来源引用与卸载命令。这是"换机能不能自动装回来"的依据。
+
+---
+
+### `restore` — 换机还原
+
+```powershell
+.\toolkit.exe restore [--only 串] [--tier A] [--manual-only] [--include-present] [--yes] [--resume ID]
+```
+
+| 参数 | 说明 |
+| --- | --- |
+| `--only <串>` | 只处理名字/id/路径匹配该串的工具 |
+| `--tier <A\|B\|C\|D>` | 只处理等级不超过该值的（`A` = 只用包管理器，最安全） |
+| `--manual-only` | 只出人工待办，不做任何自动安装 |
+| `--include-present` | 把"路径已存在"的也列出来（默认视为已装跳过） |
+| `--yes` | **真正执行**（不加就是只出计划） |
+| `--resume <ID>` | 续跑某次未完成的还原，只处理 pending 项 |
+
+等级（A~E）的含义见 `sources` 的说明。目前自动安装支持 `winget` / `scoop` / `choco`
+（哪个可用用哪个；都不可用时只出人工清单）。
+
+---
+
+### `export` — 导出人读清单
+
+```powershell
+.\toolkit.exe export [输出路径]      # 默认 data\manifest.json
+```
+
+导出所有**已确认**工具及其安装来源，按等级统计。这份 JSON 可以进 git、可以手改、
+可以在完全没装本软件的机器上照着装。
+
+---
+
+### `import` — 导入清单
+
+```powershell
+.\toolkit.exe import <manifest.json>
+```
+
+只把来源补进库：按 `uid` 匹配，失败再按名字匹配。**不新建工具、不改确认状态**，
+匹配不上的逐条报告。
 
 ---
 
@@ -787,7 +901,7 @@ copy data\backup\toolkit-1795743812144.db D:\restore-test\toolkit.db
 ### 6.1 过滤前缀
 
 | 前缀 | 含义 | 例子 |
-|---|---|---|
+| --- | --- | --- |
 | `tag:` / `t:` | 标签 | `tag:dev` |
 | `kind:` / `k:` | 类型（exe/cli/script/shortcut/msix/url/plugin） | `kind:cli` |
 | `cat:` / `category:` | 分类名 | `cat:开发` |
@@ -810,7 +924,7 @@ copy data\backup\toolkit-1795743812144.db D:\restore-test\toolkit.db
 中文按**相邻两字切片（bigram）**建索引。所以：
 
 | 你搜 | 能命中 | 说明 |
-|---|---|---|
+| --- | --- | --- |
 | `解压` | 「好用的解压工具」 | 2 字就能命中，这是最初设计的核心场景 |
 | `压` | 含「压」的所有条目 | 单字也能用，但会宽 |
 | `解压工` | 只要包含 `解压` 或 `压工` 之类的条目 | 多字查询按 bigram **OR** 扩召回，再靠排序收敛 |
@@ -839,7 +953,7 @@ copy data\backup\toolkit-1795743812144.db D:\restore-test\toolkit.db
 ### 7.1 目录
 
 | 路径 | 作用 | 能删吗 |
-|---|---|---|
+| --- | --- | --- |
 | `data\toolkit.db` | 全部结构化数据 | ❌ 删了等于重来 |
 | `data\configs\<uid>\<config_id>\` | 配置快照 | ⚠️ 删了就没法还原历史 |
 | `data\backup\` | `backup` 命令产物 | ✅ 可删旧的 |
@@ -850,7 +964,7 @@ copy data\backup\toolkit-1795743812144.db D:\restore-test\toolkit.db
 ### 7.2 数据库里有什么（schema v3）
 
 | 表 | 内容 |
-|---|---|
+| --- | --- |
 | `tools` | 工具主表（含 `review_state`、`source`、`head_hash`、`version_src`…） |
 | `tools_fts` | 全文索引（contentless，省一半空间） |
 | `roots` | 扫描过的根目录（含 `volume_id`，将来盘符漂移用） |
@@ -997,10 +1111,12 @@ copy data\backup\<最新>.db data\toolkit.db
 ## 10. 已知限制
 
 | 限制 | 影响 | 计划 |
-|---|---|---|
+| --- | --- | --- |
 | 无 GUI | 只有 CLI | M1.5（Tauri 2，工具型三栏深色界面） |
 | 无 AI | 描述/分类/配置候选全靠规则 | M4（DeepSeek，只产"建议草稿"） |
-| 无换机还原 | 换机后要重新扫描 | M2.5（表已就绪） |
+| 换机还原只覆盖 A 级 | D 级（msi/商店）与 E 级只能人工 | 后续接 msstore/msi 适配器 |
+| 不做日常升级管理 | 无法"一键全部都升到最新" | 刻意不做，避免动你已稳定运行的版本 |
+| 离线包仓未实现 | 还原需要联网下载 | v1.1（`artifacts` 表已就绪） |
 | 不解析开始菜单 `.lnk` / UWP | 部分绿色软件/商店应用发现不了 | M2b（IShellLink + AppX） |
 | 盘符漂移不会自动重定位 | 换盘符后路径需重扫 | M2b（volume_id + rel_path 已入库） |
 | 提权启动未实现 | 需要 UAC 的工具有自己的清单 | 保持"永不自动提权" |
@@ -1014,7 +1130,7 @@ copy data\backup\<最新>.db data\toolkit.db
 ## 附录 A：退出码
 
 | 码 | 含义 |
-|---|---|
+| --- | --- |
 | 0 | 成功（`review` 里有拒绝项也算成功） |
 | 1 | 业务失败（路径不存在、快照缺失、匹配不唯一等，stderr 有原因） |
 | 2 | `scripts\smoke.ps1` 找不到可执行文件 |
@@ -1022,7 +1138,7 @@ copy data\backup\<最新>.db data\toolkit.db
 ## 附录 B：术语
 
 | 词 | 含义 |
-|---|---|
+| --- | --- |
 | 草稿 / pending | 扫描或 AI 生成、尚未被你确认的记录，不进列表/搜索 |
 | 确认 / confirmed | 你点头过的正式记录 |
 | 墓碑 / rejected | 你明确拒绝的记录，保留是为了防止重扫又冒出来 |

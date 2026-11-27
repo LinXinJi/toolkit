@@ -733,6 +733,7 @@ dependencies = [
  "toolkit-config",
  "toolkit-core",
  "toolkit-discover",
+ "toolkit-install",
  "toolkit-launch",
  "toolkit-platform",
  "toolkit-probe",
@@ -779,6 +780,20 @@ dependencies = [
  "toolkit-store",
  "tracing",
  "walkdir",
+]
+
+[[package]]
+name = "toolkit-install"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+ "tempfile",
+ "thiserror",
+ "toolkit-core",
+ "toolkit-platform",
+ "toolkit-store",
+ "tracing",
 ]
 
 [[package]]

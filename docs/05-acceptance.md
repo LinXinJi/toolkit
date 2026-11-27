@@ -149,14 +149,34 @@ copy target\release\toolkit.exe F:\wiz\my-tool.exe    # 先造个假工具
 - [ ] `launch --capture` 真的输出内容并报「退出码 / 耗时」
 - [ ] `doctor` 的启动记录数 +1（启动历史落库）
 
+### 2.7 换机还原（M2.5）
+
+```powershell
+# 造一个"老机器"的库：5 个假工具 + 一份带来源的清单
+.\target\release\toolkit.exe --data-dir F:\accept-m25 demo -c 5
+.\target\release\toolkit.exe --data-dir F:\accept-m25 import <清单路径>
+.\target\release\toolkit.exe --data-dir F:\accept-m25 restore
+.\target\release\toolkit.exe --data-dir F:\accept-m25 restore --tier A
+.\target\release\toolkit.exe --data-dir F:\accept-m25 export
+```
+
+- [ ] `restore` 打印最新行「可用包管理器：…」（本机探测结果，不是写死的）
+- [ ] 计划表里区分「安装 / 人工 / 跳过」，并给出理由（如"没有任何安装来源记录"）
+- [ ] 结尾明确提示「仅出计划，未执行。加 --yes 才会真的安装」
+- [ ] `--tier A` 把高等级来源降级成人工（不会偷偷装 D 级）
+- [ ] `export` 生成 `manifest.json`，含 schema / host / tools / 分级统计
+- [ ] `import` 对匹配不上的工具**逐条报出**，不静默丢弃
+- [ ] 真装（可选，会真的动系统）：`restore --tier A --yes`，中途 Ctrl-C 后再 `restore --resume <ID>` 能接着跑
+
 ---
 
 ## 3. 明确不在本次验收范围
 
 | 项 | 状态 | 说明 |
-|---|---|---|
+| --- | --- | --- |
 | AI 辅助（DeepSeek） | 未实现 | M4 才接；数据层只留了 `ai_cache`/`ai_usage` 表 |
-| 换机还原安装 | 未实现 | M2.5；表结构已就绪（`install_sources`/`restore_runs`） |
+| 离线包仓 / U 盘零网络还原 | 未实现 | v1.1（`artifacts` 表已就绪） |
+| msstore / msi 自动安装 | 未实现 | D 级目前只出人工清单 |
 | GUI 界面 | 未实现 | 目前只有 CLI；Tauri 壳在 M1.5 |
 | 图标提取 | 未实现 | `icon_key` 字段留着，M1.5 一起做 |
 | WindowsApps 目录 | 部分跳过 | 系统权限原因读不到，报"失败 N 个文件"属正常 |

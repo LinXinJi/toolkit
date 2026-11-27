@@ -36,12 +36,18 @@ const UNINSTALL_KEYS: &[(Root, &str)] = &[
 ];
 
 const APP_PATH_KEYS: &[(Root, &str)] = &[
-    (Root::Hklm, r"SOFTWARE\Microsoft\Windows\CurrentVersion\App Paths"),
+    (
+        Root::Hklm,
+        r"SOFTWARE\Microsoft\Windows\CurrentVersion\App Paths",
+    ),
     (
         Root::Hklm,
         r"SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\App Paths",
     ),
-    (Root::Hkcu, r"SOFTWARE\Microsoft\Windows\CurrentVersion\App Paths"),
+    (
+        Root::Hkcu,
+        r"SOFTWARE\Microsoft\Windows\CurrentVersion\App Paths",
+    ),
 ];
 
 #[derive(Debug, Clone, Default)]
@@ -350,8 +356,8 @@ fn looks_like_guid(s: &str) -> bool {
 
 fn build_tool(name: &str, path: &Path, now: i64) -> Tool {
     let mut t = Tool::from_path(path, now).unwrap_or_else(|_| {
-        let mut fallback = Tool::from_path(Path::new("C:\\unknown.exe"), now)
-            .expect("兜底路径必然可构造");
+        let mut fallback =
+            Tool::from_path(Path::new("C:\\unknown.exe"), now).expect("兜底路径必然可构造");
         fallback.name = name.to_string();
         fallback.path = Some(path.display().to_string());
         fallback.path_key = path_key(path);
@@ -413,21 +419,22 @@ fn detect_source(
     let loc = install_location.unwrap_or("").to_ascii_lowercase();
     let uninstall_ref = quiet_uninstall.or(uninstall).map(|s| s.to_string());
 
-    let base = |channel: &str, reference: Option<String>, tier: &str, confidence: f64, note: &str| {
-        SourceRow {
-            tool_id: 0,
-            channel: channel.to_string(),
-            reference,
-            version_pin: version.map(|v| v.to_string()),
-            arch: None,
-            silent_args: None,
-            uninstall_ref: uninstall_ref.clone(),
-            tier: tier.to_string(),
-            confidence,
-            verified: false,
-            note: Some(note.to_string()),
-        }
-    };
+    let base =
+        |channel: &str, reference: Option<String>, tier: &str, confidence: f64, note: &str| {
+            SourceRow {
+                tool_id: 0,
+                channel: channel.to_string(),
+                reference,
+                version_pin: version.map(|v| v.to_string()),
+                arch: None,
+                silent_args: None,
+                uninstall_ref: uninstall_ref.clone(),
+                tier: tier.to_string(),
+                confidence,
+                verified: false,
+                note: Some(note.to_string()),
+            }
+        };
 
     if loc.contains("\\scoop\\apps\\") {
         let pkg = loc

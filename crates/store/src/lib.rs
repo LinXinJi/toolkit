@@ -596,3 +596,81 @@ impl Store {
         })
     }
 }
+
+// ── 换机还原持久化（docs/02）─────────────────────────────────────────────
+pub use repo::RestoreItemRow;
+
+impl Store {
+    pub fn begin_restore_run(&self, mode: &str, total: i64, host: String, os: String) -> Result<i64> {
+        let m = mode.to_string();
+        let ts = toolkit_platform::now_ms();
+        self.write_wait(move |conn| repo::insert_restore_run(conn, &m, total, &host, &os, ts))
+    }
+
+    pub fn add_restore_item(&self, item: RestoreItemRow) -> Result<()> {
+        self.write_wait(move |conn| repo::insert_restore_item(conn, &item))
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn update_restore_item(
+        &self,
+        run_id: i64,
+        tool_id: i64,
+        status: String,
+        exit_code: Option<i32>,
+        log: String,
+        started: Option<i64>,
+        finished: Option<i64>,
+    ) -> Result<()> {
+        self.write_wait(move |conn| {
+            repo::update_restore_item(
+                conn,
+                run_id,
+                tool_id,
+                &status,
+                exit_code,
+                &log,
+                started,
+                finished,
+            )
+        })
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn finish_restore_run(
+        &self,
+        run_id: i64,
+        ok: i64,
+        failed: i64,
+        manual: i64,
+        skipped: i64,
+        status: String,
+        note: Option<String>,
+    ) -> Result<()> {
+        let ts = toolkit_platform::now_ms();
+        self.write_wait(move |conn| {
+            repo::finish_restore_run(
+                conn,
+                run_id,
+                ok,
+                failed,
+                manual,
+                skipped,
+                &status,
+                ts,
+                note.as_deref(),
+            )
+        })
+    }
+
+    pub fn list_restore_items(&self, run_id: i64) -> Result<Vec<RestoreItemRow>> {
+        let conn = self.readers.get()?;
+        repo::list_restore_items(&conn, run_id)
+    }
+
+    /// 还原计划的输入：全部已确认工具
+    pub fn list_confirmed(&self, limit: usize) -> Result<Vec<Tool>> {
+        let conn = self.readers.get()?;
+        repo::list_confirmed(&conn, limit)
+    }
+}
