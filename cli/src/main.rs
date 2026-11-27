@@ -85,6 +85,12 @@ enum Cmd {
         /// 只扫 %PATH% 目录
         #[arg(long)]
         path: bool,
+        /// 只扫开始菜单快捷方式（.lnk）
+        #[arg(long)]
+        start_menu: bool,
+        /// 只扫开始菜单 App 列表（含 UWP/打包应用）
+        #[arg(long)]
+        apps: bool,
         /// 只统计不写库
         #[arg(long)]
         dry_run: bool,
@@ -217,8 +223,12 @@ fn main() -> Result<()> {
             registry,
             app_paths,
             path,
+            start_menu,
+            apps,
             dry_run,
-        } => discover(&store, registry, app_paths, path, dry_run),
+        } => discover(
+            &store, registry, app_paths, path, start_menu, apps, dry_run,
+        ),
         Cmd::Launch {
             tool,
             args,
@@ -613,9 +623,11 @@ fn discover(
     registry: bool,
     app_paths: bool,
     path: bool,
+    start_menu: bool,
+    apps: bool,
     dry_run: bool,
 ) -> Result<()> {
-    let all = !registry && !app_paths && !path;
+    let all = !registry && !app_paths && !path && !start_menu && !apps;
     let mut total_tools = 0u64;
     // 用"待确认条数的增量"来报新增，才是用户能核对的口径
     let pending_before = if dry_run {
@@ -637,6 +649,28 @@ fn discover(
         println!("扫描 App Paths…");
         let st = toolkit_discover::registry::scan_app_paths(store, dry_run, |_| {})?;
         println!("  条目 {} → 工具 {}，{} ms", st.entries, st.tools, st.elapsed_ms);
+        total_tools += st.tools;
+    }
+    if all || start_menu {
+        println!("扫描开始菜单快捷方式（.lnk）…");
+        let st = toolkit_discover::start_menu::scan_start_menu(store, dry_run, |_| {})?;
+        println!(
+            "  快捷方式 {} → 解析出目标 {} / 降级启动 {}（跳过 {}）→ 工具 {}，{} ms",
+            st.links, st.resolved, st.fallback, st.skipped, st.tools, st.elapsed_ms
+        );
+        total_tools += st.tools;
+    }
+    if all || apps {
+        println!("扫描开始菜单 App 列表（含 UWP）…");
+        let st = toolkit_discover::appx::scan_start_apps(store, dry_run, |_| {})?;
+        if !st.available {
+            println!("  PowerShell/Get-StartApps 不可用，跳过（不影响其它来源）");
+        } else {
+            println!(
+                "  条目 {} → UWP {} / 桌面 {} / 打包 {}（跳过 {}）→ 工具 {}，{} ms",
+                st.items, st.uwp, st.desktop, st.packaged, st.skipped, st.tools, st.elapsed_ms
+            );
+        }
         total_tools += st.tools;
     }
     if all || path {

@@ -168,6 +168,21 @@ copy target\release\toolkit.exe F:\wiz\my-tool.exe    # 先造个假工具
 - [ ] `import` 对匹配不上的工具**逐条报出**，不静默丢弃
 - [ ] 真装（可选，会真的动系统）：`restore --tier A --yes`，中途 Ctrl-C 后再 `restore --resume <ID>` 能接着跑
 
+### 2.8 开始菜单与 UWP 发现（M2b）
+
+```powershell
+.\target\release\toolkit.exe --data-dir F:\accept-m2b discover --start-menu
+.\target\release\toolkit.exe --data-dir F:\accept-m2b discover --apps
+```
+
+- [ ] `.lnk` 扫描输出「快捷方式 N → 解析出目标 X / 降级启动 Y（跳过 Z）」
+- [ ] 降级项的 `launch_spec` 是 `cmd /c start "" <路径>.lnk`（能启动、不编造目标）
+- [ ] `.lnk` 指向 `.chm`/`.pdf` 的不被建成工具（类型里不该出现 url/plugin 污染）
+- [ ] App 扫描输出「UWP 66 / 桌面 53 / 打包 193」这类分类
+- [ ] UWP 记录的路径形如 `shell:AppsFolder\...`，`launch --dry-run` 显示 `explorer.exe shell:AppsFolder\...`
+- [ ] `review --accept-all` 后跑 `restore`：UWP 全部标为**跳过**（理由「UWP/商店应用…不参与还原」），
+      不该出现在"需人工/可安装"里
+
 ---
 
 ## 3. 明确不在本次验收范围
@@ -180,7 +195,7 @@ copy target\release\toolkit.exe F:\wiz\my-tool.exe    # 先造个假工具
 | GUI 界面 | 未实现 | 目前只有 CLI；Tauri 壳在 M1.5 |
 | 图标提取 | 未实现 | `icon_key` 字段留着，M1.5 一起做 |
 | WindowsApps 目录 | 部分跳过 | 系统权限原因读不到，报"失败 N 个文件"属正常 |
-| 开始菜单 `.lnk` / UWP 发现 | 未实现 | M2b |
+| 盘符漂移自动重定位 | 未实现 | M2c（`volume_id`/`rel_path` 已入库） |
 | 盘符漂移自动重定位 | 未实现 | M2b（`volume_id`/`rel_path` 已入库） |
 | 提权启动 | 刻意不做 | 保持"永不自动提权" |
 

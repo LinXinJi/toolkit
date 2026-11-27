@@ -294,12 +294,19 @@ mod tests {
     }
 
     fn seed_tool(store: &Store, name: &str) -> i64 {
-        let mut t =
-            Tool::from_path(std::path::Path::new(&format!("C:\\Ghost\\{name}.exe")), 1_800_000_000_000)
-                .unwrap();
+        let mut t = Tool::from_path(
+            std::path::Path::new(&format!("C:\\Ghost\\{name}.exe")),
+            1_800_000_000_000,
+        )
+        .unwrap();
         t.name = name.to_string();
         store.upsert_one(t.clone()).unwrap();
-        store.get_by_path_key(&t.path_key).unwrap().unwrap().id.unwrap()
+        store
+            .get_by_path_key(&t.path_key)
+            .unwrap()
+            .unwrap()
+            .id
+            .unwrap()
     }
 
     fn plan_with(ids: &[i64]) -> RestorePlan {
@@ -456,8 +463,14 @@ mod tests {
         let store = open_store(&tmp.path().join("data"));
         let id = seed_tool(&store, "a");
         let empty: Vec<Box<dyn InstallerAdapter>> = Vec::new();
-        let sum = execute(&store, &plan_with(&[id]), &empty, &ExecOptions::default(), |_, _| {})
-            .unwrap();
+        let sum = execute(
+            &store,
+            &plan_with(&[id]),
+            &empty,
+            &ExecOptions::default(),
+            |_, _| {},
+        )
+        .unwrap();
         assert_eq!(sum.failed, 1);
         let items = store.list_restore_items(sum.run_id.unwrap()).unwrap();
         assert_eq!(items[0].status, "failed");

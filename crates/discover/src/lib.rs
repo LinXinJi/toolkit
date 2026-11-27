@@ -9,7 +9,9 @@
 //! 指纹比对用"预载 HashMap + size/mtime"：5 万文件如果逐条查库，光查询就赢了。
 //! 命中的文件直接跳过，二次扫描能做到接近 0 探测开销。
 
+pub mod appx;
 pub mod registry;
+pub mod start_menu;
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};

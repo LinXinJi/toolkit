@@ -18,68 +18,83 @@ pub fn build_plan(store: &Store, filter: &PlanFilter) -> toolkit_store::Result<R
             None => continue,
         };
         let path_exists = exists(tool.path.as_deref());
+        // UWP/商店应用与 shell 项没有可判定的本地路径，不参与还原（否则计划里全是"缺"）
+        let is_shell = tool
+            .path
+            .as_deref()
+            .map(|p| p.to_ascii_lowercase().starts_with("shell:"))
+            .unwrap_or(false)
+            || tool.kind == toolkit_core::model::ToolKind::Msix;
         let sources = store.list_sources(tool_id)?;
         let best = pick_source(&sources);
 
-        let (action, channel, reference, tier, confidence, resolved, reason) = if path_exists
-            && !filter.include_present
-        {
+        let (action, channel, reference, tier, confidence, resolved, reason) = if is_shell {
             (
                 Action::Skip,
-                best.as_ref().map(|s| s.channel.clone()),
-                best.as_ref().and_then(|s| s.reference.clone()),
-                best.as_ref().map(|s| s.tier.clone()).unwrap_or_default(),
-                best.as_ref().map(|s| s.confidence).unwrap_or(0.0),
                 None,
-                "记录路径在本机存在，视为已安装".to_string(),
-            )
-        } else if filter.manual_only {
-            (
-                Action::Manual,
-                best.as_ref().map(|s| s.channel.clone()),
-                best.as_ref().and_then(|s| s.reference.clone()),
-                best.as_ref().map(|s| s.tier.clone()).unwrap_or("E".into()),
-                best.as_ref().map(|s| s.confidence).unwrap_or(0.0),
                 None,
-                "按 --manual-only 要求只出人工清单".to_string(),
+                "E".to_string(),
+                0.0,
+                None,
+                "UWP/商店应用，没有可复现的安装路径，不参与还原".to_string(),
             )
-        } else {
-            match best {
-                Some(s) if filter.tier_allowed(&s.tier) => {
-                    let resolved = s.version_pin.clone().or_else(|| tool.version.clone());
-                    (
-                        Action::Install,
+        } else if path_exists && !filter.include_present {
+                (
+                    Action::Skip,
+                    best.as_ref().map(|s| s.channel.clone()),
+                    best.as_ref().and_then(|s| s.reference.clone()),
+                    best.as_ref().map(|s| s.tier.clone()).unwrap_or_default(),
+                    best.as_ref().map(|s| s.confidence).unwrap_or(0.0),
+                    None,
+                    "记录路径在本机存在，视为已安装".to_string(),
+                )
+            } else if filter.manual_only {
+                (
+                    Action::Manual,
+                    best.as_ref().map(|s| s.channel.clone()),
+                    best.as_ref().and_then(|s| s.reference.clone()),
+                    best.as_ref().map(|s| s.tier.clone()).unwrap_or("E".into()),
+                    best.as_ref().map(|s| s.confidence).unwrap_or(0.0),
+                    None,
+                    "按 --manual-only 要求只出人工清单".to_string(),
+                )
+            } else {
+                match best {
+                    Some(s) if filter.tier_allowed(&s.tier) => {
+                        let resolved = s.version_pin.clone().or_else(|| tool.version.clone());
+                        (
+                            Action::Install,
+                            Some(s.channel.clone()),
+                            s.reference.clone(),
+                            s.tier.clone(),
+                            s.confidence,
+                            resolved,
+                            format!(
+                                "路径不存在；来源 {}/{}（置信度 {:.2}）",
+                                s.channel, s.tier, s.confidence
+                            ),
+                        )
+                    }
+                    Some(s) => (
+                        Action::Manual,
                         Some(s.channel.clone()),
                         s.reference.clone(),
                         s.tier.clone(),
                         s.confidence,
-                        resolved,
-                        format!(
-                            "路径不存在；来源 {}/{}（置信度 {:.2}）",
-                            s.channel, s.tier, s.confidence
-                        ),
-                    )
+                        None,
+                        format!("来源等级 {} 超出 --tier-max 限制", s.tier),
+                    ),
+                    None => (
+                        Action::Manual,
+                        None,
+                        None,
+                        "E".to_string(),
+                        0.0,
+                        None,
+                        "没有任何安装来源记录，只能人工装".to_string(),
+                    ),
                 }
-                Some(s) => (
-                    Action::Manual,
-                    Some(s.channel.clone()),
-                    s.reference.clone(),
-                    s.tier.clone(),
-                    s.confidence,
-                    None,
-                    format!("来源等级 {} 超出 --tier-max 限制", s.tier),
-                ),
-                None => (
-                    Action::Manual,
-                    None,
-                    None,
-                    "E".to_string(),
-                    0.0,
-                    None,
-                    "没有任何安装来源记录，只能人工装".to_string(),
-                ),
-            }
-        };
+            };
 
         items.push(PlanItem {
             tool_id,

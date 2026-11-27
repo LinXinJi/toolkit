@@ -5,6 +5,7 @@
 //! * 唯一例外是全文件哈希；默认只哈希前 64KB（`head_hash`），足够做去重
 //! * 任何解析失败都返回 `None`/默认值，绝不 panic —— 扫描器要能跳过任意脏文件
 
+pub mod lnk;
 pub mod pe;
 pub mod version;
 

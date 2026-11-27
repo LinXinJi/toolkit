@@ -255,7 +255,9 @@ mod tests {
     #[test]
     fn winget_command_is_arg_array_not_shell_string() {
         let a = Winget { available: true };
-        let spec = a.command(&item("winget", "7zip.7zip", Some("24.08"))).unwrap();
+        let spec = a
+            .command(&item("winget", "7zip.7zip", Some("24.08")))
+            .unwrap();
         assert_eq!(spec.program, "winget");
         assert_eq!(spec.args[0], "install");
         assert!(spec.args.contains(&"--id".to_string()));
@@ -273,13 +275,18 @@ mod tests {
     fn scoop_pins_version_with_at_syntax() {
         let a = Scoop { available: true };
         let spec = a.command(&item("scoop", "git", Some("2.45.0"))).unwrap();
-        assert_eq!(spec.args, vec!["install".to_string(), "git@2.45.0".to_string()]);
+        assert_eq!(
+            spec.args,
+            vec!["install".to_string(), "git@2.45.0".to_string()]
+        );
     }
 
     #[test]
     fn choco_uses_version_flag() {
         let a = Choco { available: true };
-        let spec = a.command(&item("choco", "nodejs", Some("20.11.0"))).unwrap();
+        let spec = a
+            .command(&item("choco", "nodejs", Some("20.11.0")))
+            .unwrap();
         assert!(spec.args.contains(&"--version=20.11.0".to_string()));
         assert!(spec.args.contains(&"-y".to_string()));
     }

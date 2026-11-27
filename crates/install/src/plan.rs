@@ -137,9 +137,11 @@ pub(crate) fn pick_source(sources: &[SourceRow]) -> Option<SourceRow> {
         .iter()
         .filter(|s| rank(&s.tier) < 9)
         .min_by(|a, b| {
-            rank(&a.tier)
-                .cmp(&rank(&b.tier))
-                .then(b.confidence.partial_cmp(&a.confidence).unwrap_or(std::cmp::Ordering::Equal))
+            rank(&a.tier).cmp(&rank(&b.tier)).then(
+                b.confidence
+                    .partial_cmp(&a.confidence)
+                    .unwrap_or(std::cmp::Ordering::Equal),
+            )
         })
         .cloned()
 }

@@ -212,7 +212,12 @@ mod tests {
         t.name = name.to_string();
         t.version = Some("2.0".into());
         store.upsert_one(t.clone()).unwrap();
-        store.get_by_path_key(&t.path_key).unwrap().unwrap().id.unwrap()
+        store
+            .get_by_path_key(&t.path_key)
+            .unwrap()
+            .unwrap()
+            .id
+            .unwrap()
     }
 
     #[test]
@@ -239,7 +244,10 @@ mod tests {
         assert_eq!(m.schema, SCHEMA);
         assert_eq!(m.tools.len(), 1);
         assert_eq!(m.tools[0].tier, "A");
-        assert_eq!(m.tools[0].sources[0].reference.as_deref(), Some("7zip.7zip"));
+        assert_eq!(
+            m.tools[0].sources[0].reference.as_deref(),
+            Some("7zip.7zip")
+        );
 
         let path = tmp.path().join("tools.json");
         write(&path, &m).unwrap();

@@ -19,7 +19,8 @@
 | M1.6 受控导入（审核队列 / 7 步向导 / 配置管理：登记·快照·diff·还原） | ✅ 完成 |
 | M1.5 Tauri GUI（工具型三栏 UI + IPC） | ⬜ 待开始 |
 | M2 发现与启动（注册表 / App Paths / PATH / 启动器） | ✅ 完成 |
-| M2b 开始菜单 .lnk / UWP / 盘符漂移重定位 | ⬜ |
+| M2b 开始菜单 .lnk / UWP 发现 | ✅ 完成 |
+| M2c 盘符漂移重定位 | ⬜ |
 | M2.5 换机还原（计划/执行/续跑/清单导入导出） | ✅ 完成 |
 | M3 文档 · M4 AI(DeepSeek) · M5 打磨 | ⬜ |
 
@@ -31,7 +32,8 @@
 cargo build --release
 ./target/release/toolkit.exe doctor    # 看数据目录 / 介质判定 / journal 决策
 ./target/release/toolkit.exe add "C:\Tools\7z\7zFM.exe"   # 7 步向导，逐步确认（默认）
-./target/release/toolkit.exe discover                      # 自动发现已装软件（注册表/App Paths/PATH）
+./target/release/toolkit.exe discover                      # 自动发现（注册表/App Paths/.lnk/UWP/PATH 全跑）
+./target/release/toolkit.exe discover --start-menu --apps   # 只扫开始菜单与 UWP
 ./target/release/toolkit.exe review                        # 审核扫描产生的草稿
 ./target/release/toolkit.exe launch curl --capture -- --version   # 真正启动并捕获输出
 ./target/release/toolkit.exe sources curl                   # 看记录的安装来源（换机还原用）

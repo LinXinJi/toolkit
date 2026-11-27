@@ -49,7 +49,7 @@
 - ❌ 不做日常升级管理（"把已装的都升到最新"不在范围内）
 - ❌ 没有图形界面（Tauri GUI 在 M1.5，未实现）
 - ❌ 没有 AI（DeepSeek 接入在 M4，未实现；数据库表已预留）
-- ❌ 不会解析开始菜单 `.lnk` / UWP（M2b），也不会做盘符漂移自动重定位（M2b）
+- ❌ 不会做盘符漂移自动重定位（M2c，`volume_id`/`rel_path` 已入库）
 
 > 记住一条设计铁律：**扫描和 AI 都只能产出「待确认草稿」，不会直接进你的库。**
 > 详见 `docs/04-guided-add-and-configs.md`。
@@ -355,6 +355,8 @@ C:\Program Files    seen 42812  tools 718  cached 0  1802 ms
 | `--registry` | 卸载信息表 | 最高（有版本/厂商/安装位置） | **首选** |
 | `--app-paths` | `App Paths` | 高（只有路径） | 补充命令行工具 |
 | `--path` | `%PATH%` 各目录 | 量最大但噪声多（System32 几百个） | 想找 CLI 时用 |
+| `--start-menu` | 开始菜单 `.lnk` | 中（能覆盖绿色软件） | 补扫 |
+| `--apps` | `Get-StartApps`（含 UWP） | UWP 无本地路径，仅可启动 | 想用命令行启动商店应用时 |
 
 > `--path` 会把 `C:\Windows\System32` 里几百个系统 exe 也扫进来（草稿）。
 > 建议配合 `review --accept-all --source "scan:C:\Windows\System32"` 快速放行，
@@ -760,6 +762,8 @@ db_uuid    46a7e4606d344cc9ea21ac9b
 | `--registry` | 卸载信息表（HKLM/HKCU + WOW6432Node），信息最全 |
 | `--app-paths` | 注册表 App Paths，补充命令行工具 |
 | `--path` | `%PATH%` 所有目录（每个只看一层） |
+| `--start-menu` | 开始菜单 `.lnk`（解析二进制格式，不走 COM） |
+| `--apps` | 开始菜单 App 列表（含 UWP/打包应用，经 PowerShell `Get-StartApps`） |
 | `--dry-run` | 只统计不写库 |
 
 除名称/版本/厂商外，还会顺手记 **安装来源**（`install_sources`）：
@@ -1117,8 +1121,9 @@ copy data\backup\<最新>.db data\toolkit.db
 | 换机还原只覆盖 A 级 | D 级（msi/商店）与 E 级只能人工 | 后续接 msstore/msi 适配器 |
 | 不做日常升级管理 | 无法"一键全部都升到最新" | 刻意不做，避免动你已稳定运行的版本 |
 | 离线包仓未实现 | 还原需要联网下载 | v1.1（`artifacts` 表已就绪） |
-| 不解析开始菜单 `.lnk` / UWP | 部分绿色软件/商店应用发现不了 | M2b（IShellLink + AppX） |
-| 盘符漂移不会自动重定位 | 换盘符后路径需重扫 | M2b（volume_id + rel_path 已入库） |
+| UWP 应用无法换机还原 | 只有 AUMID，没有可复现安装路径 | 计划里显式标为"跳过"而非"缺" |
+| `.lnk` 目标解析率约 64% | 其余降级为"启动 .lnk 本身"（能启动、无法读版本） | 需要 COM 才能 100%，暂不引入 |
+| 盘符漂移不会自动重定位 | 换盘符后路径需重扫 | M2c（volume_id + rel_path 已入库） |
 | 提权启动未实现 | 需要 UAC 的工具有自己的清单 | 保持"永不自动提权" |
 | 无图标 | 列表没有图标 | M1.5 |
 | WindowsApps 读不到 | 部分 UWP 应用扫不到 | 系统权限所限，M2 用 AppX API 单独处理 |
