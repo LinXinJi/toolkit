@@ -183,6 +183,23 @@ copy target\release\toolkit.exe F:\wiz\my-tool.exe    # 先造个假工具
 - [ ] `review --accept-all` 后跑 `restore`：UWP 全部标为**跳过**（理由「UWP/商店应用…不参与还原」），
       不该出现在"需人工/可安装"里
 
+### 2.9 图形界面（M1.5 第一版）
+
+```powershell
+cd F:\toolkit\ui; npm install; npm run build; cd ..
+cargo run -p toolkit-gui
+```
+
+- [ ] 窗口打开，顶部显示「已确认 / 待确认 / journal · 库大小」
+- [ ] `Ctrl+K` 聚焦搜索，输入「解压」列表实时过滤
+- [ ] 左栏点「待确认」→ 列表只剩草稿；点「按类型 · 命令行」→ 只剩 cli
+- [ ] 选中一条 → 右栏显示版本/架构/厂商/来源/指纹
+- [ ] 按 `Enter` → 右栏出现完整命令行，**程序没有被启动**
+- [ ] 按 `Ctrl+Enter` → 真的启动，底部提示「已启动（pid=…）」
+- [ ] 草稿条目右栏有「确认入库 / 拒绝」，点确认后它进入默认列表
+- [ ] 点「发现已装软件」→ 底部显示新增草稿数，待确认计数变大
+- [ ] 底部状态栏显示数据目录与便携判定原因（应与 `toolkit doctor` 一致）
+
 ---
 
 ## 3. 明确不在本次验收范围
@@ -192,7 +209,8 @@ copy target\release\toolkit.exe F:\wiz\my-tool.exe    # 先造个假工具
 | AI 辅助（DeepSeek） | 未实现 | M4 才接；数据层只留了 `ai_cache`/`ai_usage` 表 |
 | 离线包仓 / U 盘零网络还原 | 未实现 | v1.1（`artifacts` 表已就绪） |
 | msstore / msi 自动安装 | 未实现 | D 级目前只出人工清单 |
-| GUI 界面 | 未实现 | 目前只有 CLI；Tauri 壳在 M1.5 |
+| GUI 图标 / 进度条 / 配置页 | 未实现 | M1.5b |
+| 冷启动耗时未正式测量 | 未做 | 需 1 万条库上实测 |
 | 图标提取 | 未实现 | `icon_key` 字段留着，M1.5 一起做 |
 | WindowsApps 目录 | 部分跳过 | 系统权限原因读不到，报"失败 N 个文件"属正常 |
 | 盘符漂移自动重定位 | 未实现 | M2c（`volume_id`/`rel_path` 已入库） |

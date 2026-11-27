@@ -1,0 +1,265 @@
+:root {
+  --bg: #14161a;
+  --bg-alt: #1a1d22;
+  --bg-sel: #23303f;
+  --fg: #d7dbe0;
+  --fg-dim: #8b929c;
+  --line: #2a2f36;
+  --accent: #4c9aff;
+  --warn: #e0a030;
+  --err: #e05c5c;
+  --ok: #4caf7d;
+  font-family: "Segoe UI", system-ui, -apple-system, sans-serif;
+  font-size: 13px;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body,
+#root {
+  height: 100%;
+  margin: 0;
+}
+
+body {
+  background: var(--bg);
+  color: var(--fg);
+  overflow: hidden;
+}
+
+button {
+  font: inherit;
+  color: inherit;
+  background: var(--bg-alt);
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  padding: 3px 10px;
+  cursor: pointer;
+}
+button:hover:not(:disabled) {
+  border-color: var(--accent);
+}
+button:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+button.primary {
+  background: #1d3a5f;
+  border-color: #2c5c93;
+}
+
+input {
+  font: inherit;
+  color: inherit;
+  background: var(--bg-alt);
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  padding: 5px 9px;
+  outline: none;
+}
+input:focus {
+  border-color: var(--accent);
+}
+
+.app {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+}
+
+/* ── 顶栏 ── */
+.topbar {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 8px 12px;
+  border-bottom: 1px solid var(--line);
+  background: var(--bg-alt);
+}
+.search {
+  flex: 1;
+  min-width: 200px;
+}
+.chips {
+  display: flex;
+  gap: 8px;
+  color: var(--fg-dim);
+  white-space: nowrap;
+}
+.chip b {
+  color: var(--fg);
+  font-weight: 600;
+}
+.chip.warn b {
+  color: var(--warn);
+}
+
+/* ── 三栏 ── */
+.main {
+  flex: 1;
+  display: grid;
+  grid-template-columns: 190px 1fr 420px;
+  min-height: 0;
+}
+
+.facets {
+  border-right: 1px solid var(--line);
+  padding: 8px;
+  overflow: auto;
+}
+.facet {
+  display: flex;
+  justify-content: space-between;
+  padding: 5px 8px;
+  border-radius: 4px;
+  cursor: pointer;
+  color: var(--fg-dim);
+}
+.facet:hover {
+  background: var(--bg-alt);
+}
+.facet.active {
+  background: var(--bg-sel);
+  color: var(--fg);
+}
+.facet .n {
+  font-variant-numeric: tabular-nums;
+  color: var(--fg-dim);
+}
+.facet-title {
+  font-size: 11px;
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  color: var(--fg-dim);
+  padding: 12px 8px 4px;
+}
+
+.list {
+  overflow: auto;
+  min-height: 0;
+  position: relative;
+}
+.row {
+  display: grid;
+  grid-template-columns: 1fr 90px 56px;
+  gap: 8px;
+  padding: 0 10px;
+  align-items: center;
+  border-bottom: 1px solid #1d2126;
+  cursor: pointer;
+  height: 30px;
+}
+.row:hover {
+  background: var(--bg-alt);
+}
+.row.sel {
+  background: var(--bg-sel);
+}
+.row .name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.row .ver {
+  color: var(--fg-dim);
+  font-variant-numeric: tabular-nums;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.row .kind {
+  color: var(--fg-dim);
+  font-size: 11px;
+  text-align: right;
+}
+.row .dot {
+  color: var(--warn);
+}
+.row .dot.rejected {
+  color: var(--err);
+}
+.row .dot.confirmed {
+  color: var(--ok);
+}
+
+.detail {
+  border-left: 1px solid var(--line);
+  padding: 12px 14px;
+  overflow: auto;
+}
+.detail h2 {
+  margin: 0 0 4px;
+  font-size: 16px;
+  font-weight: 600;
+}
+.detail .sub {
+  color: var(--fg-dim);
+  margin-bottom: 12px;
+  word-break: break-all;
+}
+.kv {
+  display: grid;
+  grid-template-columns: 78px 1fr;
+  gap: 4px 10px;
+  margin: 10px 0;
+}
+.kv dt {
+  color: var(--fg-dim);
+}
+.kv dd {
+  margin: 0;
+  word-break: break-all;
+}
+.mono {
+  font-family: "Cascadia Mono", Consolas, monospace;
+  font-size: 12px;
+}
+.cmd {
+  background: #0d0f12;
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  padding: 8px;
+  margin: 8px 0;
+  white-space: pre-wrap;
+  word-break: break-all;
+  color: #a8c7fa;
+}
+.actions {
+  display: flex;
+  gap: 8px;
+  margin-top: 14px;
+  flex-wrap: wrap;
+}
+.hint {
+  color: var(--fg-dim);
+  font-size: 11px;
+  margin-top: 10px;
+  line-height: 1.6;
+}
+
+/* ── 底部状态 ── */
+.statusbar {
+  border-top: 1px solid var(--line);
+  background: var(--bg-alt);
+  padding: 4px 12px;
+  display: flex;
+  gap: 16px;
+  color: var(--fg-dim);
+  font-size: 11px;
+  white-space: nowrap;
+  overflow: hidden;
+}
+.statusbar .warn {
+  color: var(--warn);
+}
+.statusbar .err {
+  color: var(--err);
+}
+.empty {
+  color: var(--fg-dim);
+  padding: 24px;
+  text-align: center;
+}

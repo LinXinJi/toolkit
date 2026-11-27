@@ -17,14 +17,31 @@
 | M0 地基（workspace / DB 迁移 / 便携判定 / 介质自适应 / 单写者 actor / CLI） | ✅ 完成 |
 | M1 索引内核（PE 解析 / 目录扫描 / 增量指纹 / 中文 FTS / DSL） | ✅ 完成 |
 | M1.6 受控导入（审核队列 / 7 步向导 / 配置管理：登记·快照·diff·还原） | ✅ 完成 |
-| M1.5 Tauri GUI（工具型三栏 UI + IPC） | ⬜ 待开始 |
+| M1.5 GUI 骨架（Tauri 2 + 三栏界面 + IPC） | 🚧 第一版完成 |
+| M1.5b GUI 补全（图标提取 / 扫描进度流 / 配置页） | ⬜ |
 | M2 发现与启动（注册表 / App Paths / PATH / 启动器） | ✅ 完成 |
 | M2b 开始菜单 .lnk / UWP 发现 | ✅ 完成 |
 | M2c 盘符漂移重定位 | ⬜ |
 | M2.5 换机还原（计划/执行/续跑/清单导入导出） | ✅ 完成 |
 | M3 文档 · M4 AI(DeepSeek) · M5 打磨 | ⬜ |
 
-## 构建与运行
+## 图形界面（Tauri 2）
+
+```bash
+cd ui && npm install && npm run build && cd ..     # 先构建前端（dist 不入库）
+cargo run -p toolkit-gui                            # 打开窗口
+```
+
+开发模式（前端热更新）：
+
+```bash
+cargo run -p toolkit-gui --features dev            # 需要先开 npm --prefix ui run dev
+```
+
+界面三栏：左分类/类型 · 中虚拟滚动列表 · 右详情；`Ctrl+K` 搜索，`↑↓` 选择，
+`Enter` 预览命令，`Ctrl+Enter` 执行。数据目录与 CLI 完全共用。
+
+## 构建与运行（CLI）
 
 需要 Rust（MSVC toolchain）。Windows 上：
 
@@ -100,5 +117,7 @@ crates/discover   目录扫描器 + 增量指纹（walk → probe → store 三�
 crates/launch     启动器：LaunchSpec → 真实进程（含输出捕获与启动历史）
 crates/config     配置文件管理：登记/快照/diff/还原/敏感掩码/候选探测
 crates/install    换机还原：差异计划/适配器(winget·scoop·choco)/可续执行/清单导入导出
+src-tauri         Tauri 2 壳 + IPC（薄层：不写业务逻辑，复用 store）
+ui                React + TS + Vite 三栏界面
 cli               toolkit 命令行（main + wizard 向导/审核 + configcmd）
 ```

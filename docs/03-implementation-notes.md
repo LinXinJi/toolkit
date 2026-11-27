@@ -286,3 +286,42 @@ config restore 1 2→ 先自动拍 pre_restore 快照(#3)，再还原；#3 可�
 * 盘符漂移重定位（M2c）
 * `.lnk` 的 IDList 解析（能再提约 30% 解析率，但要实现 shell item 格式，收益低于成本）
 * `.url` 文件（INI 格式，很简单，但价值有限）
+
+## M1.5 GUI 第一版（实测）
+
+### 做了什么
+* `src-tauri`：Tauri 2 壳 + 7 个 IPC 命令（env_info / search / pending / tool_detail /
+  review / launch_tool / discover）
+* `ui`：React + TS + Vite，三栏深色界面，虚拟滚动（`@tanstack/react-virtual`），
+  `Ctrl+K` 搜索、`↑↓` 选择、`Enter` 预览命令、`Ctrl+Enter` 执行
+* 图标：脚本生成 64×64 32bpp ICO（不引外部工具链）
+* 产物：JS 190 KB / CSS 3.3 KB（gzip 60 KB / 1.2 KB）
+
+### 三个决策
+1. **IPC 层不写业务逻辑**
+   7 个命令全是"解析参数 → 调 store/discover/launch → 转 DTO"。
+   好处是界面行为与 CLI 不可能分叉（同一套 API），代价是复杂交互要在前端编排。
+2. **执行前必须先看到命令行**
+   `Enter` 只做 `launch_tool(dry_run=true)` 并把命令行贴到详情区；
+   `Ctrl+Enter` 才真的跑。这是把 CLI 的"AI 永不直接执行"原则搬到了界面。
+3. **待确认视图直接复用审核动作**
+   列表里选一条 → 右侧「确认入库 / 拒绝」，走的是 `store.set_review`，
+   与 `toolkit review` 完全同一路径（包括"拒绝是墓碑"的语义）。
+
+### 踩到的坑
+* `tauri-build` 强制要求 `icons/icon.ico`，缺了直接构建失败。
+  没有图形工具链 → 用 Python 手写 ICO（ICONDIR + BITMAPINFOHEADER + BGRA + AND 掩码）。
+* Tauri 2 的 `generate_context!` 在**编译期**读 `frontendDist`，
+  所以 `ui/dist` 必须先存在。`dist/`、`node_modules/` 都在 .gitignore 里
+  → 新克隆必须先 `npm install && npm run build` 才能 `cargo run -p toolkit-gui`（README 已写明）。
+
+### 验证
+* `npm run build`：tsc 通过（strict + noUnusedLocals），vite 构建成功
+* `cargo build -p toolkit-gui`：0 警告
+* 启动冒烟：进程存活 6 秒无 stderr → 窗口正常打开（尚无 UI 自动化，交互部分需人工验收）
+
+### 还没做（M1.5b）
+* 图标提取（`SHGetFileInfo` → `data/icons/`）与列表图标
+* 扫描进度：后端按 batch 发 event，前端显示进度条（当前是"一次调用等结果"）
+* 配置页（`toolkit config` 的图形版）、设置页（AI provider/预算）
+* 冷启动 ≤ 500 ms 的正式测量（1 万条库）
