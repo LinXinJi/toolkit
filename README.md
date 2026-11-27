@@ -28,16 +28,32 @@
 
 ## 图形界面（Tauri 2）
 
-```bash
-cd ui && npm install && npm run build && cd ..     # 先构建前端（dist 不入库）
-cargo run -p toolkit-gui                            # 打开窗口
+一条命令（推荐，脚本会自动处理前端依赖/Vite/端口）：
+
+```powershell
+powershell -ExecutionPolicy Bypass -File scripts\gui.ps1
 ```
 
-开发模式（前端热更新）：
+想跳过开发服务器、直接用已构建的前端（更接近最终产物）：
 
-```bash
-cargo run -p toolkit-gui --features dev            # 需要先开 npm --prefix ui run dev
+```powershell
+powershell -ExecutionPolicy Bypass -File scripts\gui.ps1 -Release
 ```
+
+手动方式（两件事必须对上）：
+
+| 构建类型 | 前端来源 | 需要 Vite 吗 |
+|---|---|---|
+| `cargo run -p toolkit-gui`（debug） | `devUrl` → `http://localhost:1420` | **需要**：另一终端先跑 `npm --prefix ui run dev` |
+| `cargo run --release -p toolkit-gui` | `ui/dist` 静态文件 | 不需要 |
+
+> ⚠️ **常见报错「拒绝连接 / connection refused」就是这条**：debug 构建会去连 1420，
+> 而 Vite 没启动。要么开 Vite，要么用 `--release`，或者直接用上面的脚本。
+
+> ⚠️ **不要在 WSL 里 `npm install` 后再用 Windows 的 npm/cargo 构建 GUI**：
+> Linux 装的 `node_modules/.bin` 是符号链接、没有 `.cmd`，Windows 侧会报
+> `'tsc' 不是内部或外部命令`、Vite 也起不来。要么全程在 Windows 做前端，
+> 要么删掉 `ui/node_modules` 用 Windows npm 重装。
 
 界面三栏：左分类/类型 · 中虚拟滚动列表 · 右详情；`Ctrl+K` 搜索，`↑↓` 选择，
 `Enter` 预览命令，`Ctrl+Enter` 执行。数据目录与 CLI 完全共用。

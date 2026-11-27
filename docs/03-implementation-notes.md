@@ -325,3 +325,26 @@ config restore 1 2→ 先自动拍 pre_restore 快照(#3)，再还原；#3 可�
 * 扫描进度：后端按 batch 发 event，前端显示进度条（当前是"一次调用等结果"）
 * 配置页（`toolkit config` 的图形版）、设置页（AI provider/预算）
 * 冷启动 ≤ 500 ms 的正式测量（1 万条库）
+
+## 一个跨平台陷阱：WSL 装的 node_modules 在 Windows 侧不可用
+
+**现象**：`cargo run -p toolkit-gui` 打开窗口显示「拒绝连接」；
+`npm --prefix ui run build` 报 `'tsc' 不是内部或外部命令`。
+
+**根因**（两层）：
+1. Tauri 的 **debug 构建走 `devUrl: http://localhost:1420`**，必须有 Vite 在跑；
+   release 构建才用 `frontendDist`（`ui/dist`）。
+2. `ui/node_modules` 是在 **WSL 里用 Linux npm** 装的，`.bin/` 下是 Unix 符号链接，
+   没有 `tsc.cmd` / `vite.cmd` 这些 Windows 垫片 → Windows 侧 npm 找不到可执行文件，
+   Vite 起不来 → 窗口就连不上。
+
+**解决**：删掉 `ui/node_modules`，用 **Windows 的 npm** 重装。
+
+**顺带踩到 npm 11 的新行为**：`npm install` 会拦下 esbuild 的 postinstall
+（`allowScripts` 白名单）。实测本项目不受影响（esbuild 的平台二进制来自
+optional dependency，构建正常 876ms），但换别的依赖时可能要在
+`npm install-scripts approve` 里放行。
+
+**预防**：GUI 相关的 npm 命令一律在 Windows 侧执行；`scripts/gui.ps1`
+就是为了把"起 Vite → 等端口 → 跑 GUI → 收进程"这套动作固化下来，
+并修正 README 里那条根本不存在的 `--features dev` 用法。

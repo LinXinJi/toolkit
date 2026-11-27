@@ -913,15 +913,23 @@ copy data\backup\toolkit-1795743812144.db D:\restore-test\toolkit.db
 
 ## 5.5 图形界面（第一版）
 
-先构建前端，再跑 Rust 壳：
+一条命令：
 
 ```powershell
-cd ui
-npm install
-npm run build
-cd ..
-cargo run -p toolkit-gui
+powershell -ExecutionPolicy Bypass -File scripts\gui.ps1
 ```
+
+脚本会：缺 `ui/node_modules` 就装 → 缺 `ui/dist` 就构建 → 起 Vite →
+等 1420 就绪 → 跑 GUI → 关窗口时把 Vite 收掉。
+
+**如果你看到「拒绝连接」**：这是 Tauri 的 debug 构建在连 `http://localhost:1420`
+（Vite 开发服务器）而它没起来。三种解法：
+
+| 做法 | 命令 | 说明 |
+|---|---|---|
+| 用脚本 | `scripts\gui.ps1` | 自动起 Vite |
+| 用 release | `cargo run --release -p toolkit-gui` | 直接读 `ui/dist`，不需要服务器 |
+| 手动两终端 | 终端1 `npm --prefix ui run dev`；终端2 `cargo run -p toolkit-gui` | 适合前端热更新 |
 
 窗口长这样（三栏，深色，键盘优先）：
 
