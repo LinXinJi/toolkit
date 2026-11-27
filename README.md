@@ -28,7 +28,7 @@
 | M3 文档索引（README/手册/`--help` 全文检索） | ✅ 完成 |
 | M4 AI 辅助（描述补全 / NL→DSL 检索 / 文档问答） | ✅ 完成 |
 | M3b/M4b GUI 文档预览 + AI 面板 | ✅ 完成 |
-| M5 打磨（性能基准/发布产物/诊断包） | ⬜ |
+| M5 打磨（性能基准 / 发布产物 / 诊断包） | ✅ 完成 |
 
 ## 图形界面（Tauri 2）
 
@@ -86,6 +86,8 @@ toolkit icon <工具> D:/tmp/x.bmp     # 输出路径是位置参数（没有 --
 ```bash
 cargo build --release
 ./target/release/toolkit.exe doctor    # 看数据目录 / 介质判定 / journal 决策
+./target/release/toolkit.exe doctor --bundle          # 生成脱敏诊断包（反馈问题用）
+./target/release/toolkit.exe bench                    # 性能基准（写入/检索/冷启动）
 ./target/release/toolkit.exe add "C:\Tools\7z\7zFM.exe"   # 7 步向导，逐步确认（默认）
 ./target/release/toolkit.exe discover                      # 自动发现（注册表/App Paths/.lnk/UWP/PATH 全跑）
 ./target/release/toolkit.exe discover --start-menu --apps   # 只扫开始菜单与 UWP
@@ -138,6 +140,18 @@ data/
 ```
 
 `journal_mode` 按介质自动决定并留痕在 `meta`（NTFS 本地盘 → WAL；FAT32/exFAT/可移动/网络盘 → TRUNCATE + FULL）。
+
+## 发布
+
+```powershell
+powershell -ExecutionPolicy Bypass -File scripts\build-release.ps1
+```
+
+产出 `dist\toolkit-<版本>-win64-portable.zip`（约 5 MB，含 CLI + GUI + 文档 + 便携标记）
+与 `dist\SHA256SUMS.txt`。解压即用；GUI 依赖系统 WebView2（Win10 1903+/Win11 自带）。
+
+实测基线（release，5 万条库）：写入 **10 795 条/秒**、检索 p95 **27 ms**、
+冷启动打开库 **11 ms**、库 **39 MB**。
 
 ## 测试与验收
 

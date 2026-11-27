@@ -847,3 +847,23 @@ impl Store {
         Ok(())
     }
 }
+
+impl Store {
+    /// 列出全部设置（诊断包用；调用方负责脱敏）
+    pub fn list_settings(&self) -> Result<Vec<(String, String)>> {
+        let conn = self.readers.get()?;
+        let mut stmt = conn.prepare("SELECT key, value FROM settings ORDER BY key")?;
+        let rows = stmt.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))?;
+        let mut out = Vec::new();
+        for r in rows {
+            out.push(r?);
+        }
+        Ok(out)
+    }
+
+    /// 库完整性快速检查（便携介质/异常退出后排查用）
+    pub fn quick_check(&self) -> Result<String> {
+        let conn = self.readers.get()?;
+        Ok(conn.query_row("PRAGMA quick_check(1)", [], |r| r.get::<_, String>(0))?)
+    }
+}

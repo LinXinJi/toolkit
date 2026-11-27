@@ -290,6 +290,22 @@ powershell -ExecutionPolicy Bypass -File scripts\gui.ps1 -Release
 - [ ] 「采用」后回到「详情」页签，描述已更新且来源显示 `ai`
 - [ ] 「问文档」输入问题 → 答案带引用；点引用自动跳到「文档」页签并定位到那篇
 
+### 2.14 打磨交付（M5）
+
+```powershell
+.\target\release\toolkit.exe bench --tools 50000 --enforce
+.\target\release\toolkit.exe --data-dir F:\accept-m5 doctor --bundle
+powershell -ExecutionPolicy Bypass -File scripts\build-release.ps1
+```
+
+- [ ] `bench` 输出六项指标，且「✔ 全部指标在阈值内」
+- [ ] `bench --enforce` 退出码为 0（未达标时会变 1）
+- [ ] `bench` 跑完临时目录自动清理（`%TEMP%\tk-bench-*` 不残留）
+- [ ] `doctor --bundle` 生成 JSON，含 `integrity: ok`、计数、介质/journal
+- [ ] 诊断包里搜不到 API Key 原文与用户名（用 `ai config --key` 灌一个假 key 后试）
+- [ ] `build-release.ps1` 产出 `dist\toolkit-<版本>-win64-portable.zip` 与 `SHA256SUMS.txt`
+- [ ] 把 zip 解压到干净目录运行 `toolkit.exe doctor` → 显示 `模式 portable（存在标记文件…）`
+
 ---
 
 ## 3. 明确不在本次验收范围

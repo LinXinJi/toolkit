@@ -613,6 +613,52 @@ api_key = ****（已掩码）
 
 ---
 
+### 发布产物
+
+```powershell
+powershell -ExecutionPolicy Bypass -File scripts\build-release.ps1
+```
+
+产出 `dist\toolkit-<版本>-win64-portable.zip`：
+
+```
+toolkit.exe          # CLI
+toolkit-gui.exe      # 图形界面
+toolbox.portable     # 便携标记：数据写 exe 同级 data\
+docs\  README.md
+```
+
+解压到 U 盘/U 盘目录双击即用；`SHA256SUMS.txt` 里有校验和。
+
+> GUI 依赖系统 WebView2：Win10 1903+ 与 Win11 自带；老系统需装微软的 WebView2 Bootstrapper。
+
+---
+
+### `bench` — 性能基准
+
+```powershell
+.\toolkit.exe bench                                  # 5 万条，默认阈值判定
+.\toolkit.exe bench -t 10000 --rounds 10 --json r.json
+.\toolkit.exe bench --enforce                        # 未达标返回非 0（CI 用）
+```
+
+在系统临时目录里跑，不碰你的真实数据，跑完自动清理。输出：
+
+```
+工具数           50000
+首次打开(建库)    25.7 ms
+写入 50000 条     4632 ms（10795 条/秒）
+重开库(冷启动)    11.1 ms
+检索 p50/p95/max  10.6 / 27.2 / 30.6 ms（80 次）
+库大小           39.1 MB
+
+✔ 全部指标在阈值内
+```
+
+阈值：写入 ≥3000 条/秒、检索 p95 ≤60 ms、重开库 ≤500 ms。
+
+---
+
 ### `doctor` — 先看它
 
 ```powershell

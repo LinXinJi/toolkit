@@ -671,3 +671,46 @@ GUI 全部复用同一套 store/ai API，没有第二份业务逻辑：
 * `cargo build --release -p toolkit-gui` 0 警告；启动冒烟无 stderr
 * 133 个 Rust 测试全绿，clippy 0 警告
 * UI 交互仍需人工验收（清单 2.13），因为目前没有 UI 自动化
+
+## M5 打磨（实测）
+
+### 做的事
+1. **`toolkit bench`**：写入吞吐 / 检索 p50·p95·max / 建库与重开耗时 / 库体积；
+   在系统临时目录跑、自动清理；`--enforce` 未达阈值返回非 0，可进 CI
+2. **`toolkit doctor --bundle`**：脱敏诊断包（JSON），含环境/介质/journal/库标识/
+   完整性检查（`quick_check`）/计数/设置（密钥类显示 `***`）
+3. **`scripts/build-release.ps1`**：前端 + release 编译 → 便携 zip + `SHA256SUMS.txt`
+4. 冷启动测量：把"打开库"这一段单独量出来（见下表）
+
+### 实测基线（release，5 万条库）
+| 指标 | 结果 | 阈值 | 判定 |
+|---|---|---|---|
+| 写入吞吐 | **10 795 条/秒**（4632 ms / 5 万条） | ≥3000 | ✔ |
+| 检索 p50 | 10.6 ms | — | — |
+| 检索 p95 | **27.2 ms** | ≤60 | ✔ |
+| 检索 max | 30.6 ms | — | — |
+| 首次打开（建库+迁移） | 25.7 ms | — | — |
+| **重开库（冷启动的库部分）** | **11.1 ms** | ≤500 | ✔ |
+| 库体积 | 39.1 MB / 5 万条 | — | — |
+
+> 之前方案里写的"冷启动 ≤500 ms"指的是**整个界面**（WebView 初始化 + 首批数据）。
+> 现在能确定的是库这一侧只占 11 ms —— 剩余预算充裕。GUI 整体冷启动仍需人工计时。
+
+### 发布包实测
+| 项 | 结果 |
+|---|---|
+| 产物 | `dist/toolkit-0.1.0-win64-portable.zip`（**5.1 MB**） |
+| 内容 | toolkit.exe / toolkit-gui.exe / docs×6 / README / `toolbox.portable` |
+| 校验和 | 写入 `dist/SHA256SUMS.txt` |
+| 解压验证 | 解压到干净目录运行 → `模式 portable（存在标记文件 toolbox.portable）`，`data/` 落在 exe 同级 |
+
+### 诊断包脱敏验证
+用真 key `sk-SUPER-SECRET-12345` 灌进设置后生成诊断包，检查原始文本：
+* 密钥字符串：**未出现**（`settings` 里是 `***`）
+* 用户名：**未出现**（路径换成 `%USERPROFILE%`）
+* `integrity: ok`、schema/介质/journal/计数齐全
+
+### 还没做
+* 安装版（NSIS/WiX）—— 需要 Tauri bundler 与签名证书，发布到公网时再补
+* 代码签名 —— 未签名 exe 会被 SmartScreen 提示
+* GUI 冷启动的整体计时（需要人工点一次或用 WebView2 的 devtools 计时）

@@ -5,7 +5,9 @@
 
 use std::path::PathBuf;
 
+mod bench;
 mod configcmd;
+mod diag;
 mod wizard;
 
 use anyhow::{Context, Result};
@@ -41,7 +43,28 @@ struct Cli {
 #[derive(Subcommand, Debug)]
 enum Cmd {
     /// 打印数据目录、介质判定、库信息与告警
-    Doctor,
+    Doctor {
+        /// 同时生成诊断包（JSON，已脱敏），便于反馈问题
+        #[arg(long)]
+        bundle: bool,
+        /// 诊断包输出路径（默认 data/logs/diagnostics-<时间>.json）
+        #[arg(long)]
+        bundle_out: Option<PathBuf>,
+    },
+    /// 性能基准：写入吞吐 / 检索延迟 / 冷启动
+    Bench {
+        #[arg(short, long, default_value_t = 50000)]
+        tools: usize,
+        /// 每个查询跑几轮
+        #[arg(long, default_value_t = 20)]
+        rounds: usize,
+        /// 未达阈值时返回非 0（CI 用）
+        #[arg(long)]
+        enforce: bool,
+        /// 结果写成 JSON
+        #[arg(long)]
+        json: Option<PathBuf>,
+    },
     /// 统计概览
     Stats,
     /// 登记一个本地可执行文件/脚本
@@ -226,7 +249,22 @@ fn main() -> Result<()> {
         .with_context(|| format!("打开数据库失败: {}", data.db_path().display()))?;
 
     match cli.cmd {
-        Cmd::Doctor => doctor(&store, &data),
+        Cmd::Doctor { bundle, bundle_out } => {
+            doctor(&store, &data)?;
+            if bundle {
+                let path = diag::bundle(&store, &data, bundle_out)?;
+                println!("
+诊断包已生成 → {}", path.display());
+                println!("（已脱敏：Key/token 类设置显示为 ***，用户目录换成 %USERPROFILE%）");
+            }
+            Ok(())
+        }
+        Cmd::Bench {
+            tools,
+            rounds,
+            enforce,
+            json,
+        } => bench::run(tools, rounds, enforce, json),
         Cmd::Stats => stats(&store),
         Cmd::Add {
             path,
