@@ -5,6 +5,8 @@ import react from "@vitejs/plugin-react";
 export default defineConfig({
   plugins: [react()],
   clearScreen: false,
-  server: { port: 1420, strictPort: true },
+  // 必须显式绑 127.0.0.1：Node 17+ 里 host 默认 'localhost' 会优先解析成 ::1，
+  // 只监听 IPv6 时 WebView2 连 127.0.0.1 会被拒绝
+  server: { host: "127.0.0.1", port: 1420, strictPort: true },
   build: { target: "chrome105", sourcemap: false },
 });

@@ -922,7 +922,11 @@ powershell -ExecutionPolicy Bypass -File scripts\gui.ps1
 脚本会：缺 `ui/node_modules` 就装 → 缺 `ui/dist` 就构建 → 起 Vite →
 等 1420 就绪 → 跑 GUI → 关窗口时把 Vite 收掉。
 
-**如果你看到「拒绝连接」**：这是 Tauri 的 debug 构建在连 `http://localhost:1420`
+**如果你看到「拒绝访问 (os error 5)」**（在终端里）：不是网络问题，是上一次的
+`toolkit-gui.exe` 还在运行、锁住了 `target\debug\toolkit-gui.exe`。关掉那个窗口再跑；
+`scripts\gui.ps1` 会自动清理残留进程。
+
+**如果你看到「拒绝连接」**（在窗口里）：这是 Tauri 的 debug 构建在连 `http://127.0.0.1:1420`
 （Vite 开发服务器）而它没起来。三种解法：
 
 | 做法 | 命令 | 说明 |

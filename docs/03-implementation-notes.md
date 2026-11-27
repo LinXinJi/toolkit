@@ -348,3 +348,28 @@ optional dependency，构建正常 876ms），但换别的依赖时可能要在
 **预防**：GUI 相关的 npm 命令一律在 Windows 侧执行；`scripts/gui.ps1`
 就是为了把"起 Vite → 等端口 → 跑 GUI → 收进程"这套动作固化下来，
 并修正 README 里那条根本不存在的 `--features dev` 用法。
+
+### 补充：两种"拒绝"其实是两码事（第二次踩）
+
+现象一：窗口里「拒绝连接 / 无法访问此页面」 → **网络层**
+现象二：终端里 `拒绝访问 (os error 5)` → **文件锁**
+
+分别查出来的根因：
+
+1. **Vite 只监听了 IPv6**
+   `Get-NetTCPConnection -LocalPort 1420` 显示 `LocalAddress = ::1`。
+   Node 17+ 里 `server.host` 默认 `'localhost'` 会优先解析成 `::1`；
+   而 WebView2 连的是 `127.0.0.1` → 拒绝连接。
+   修复：`vite.config.ts` 显式 `host: "127.0.0.1"`，`devUrl` 也写成
+   `http://127.0.0.1:1420`（绕开名称解析）。
+   > 顺带教训：用 PowerShell 的 `Invoke-WebRequest http://localhost:1420`
+   > 探活会**骗过你**（它走 IPv6 成功），必须探 `127.0.0.1`。
+
+2. **旧进程锁住 target 二进制**
+   `cargo build -p toolkit-gui` 直接 `拒绝访问 (os error 5)`：上一次的
+   `toolkit-gui.exe` 还活着，Windows 不允许覆盖正在运行的可执行文件。
+   修复：构建前先杀掉残留进程；`scripts/gui.ps1` 现在会自动做这一步。
+
+验证方法（不依赖"看窗口"）：启动 GUI 后用
+`Get-NetTCPConnection -RemotePort 1420 -State Established` 看是否有来自
+`toolkit-gui.exe` 的已建立连接——这能证明 WebView 真的把页面拉下来了。

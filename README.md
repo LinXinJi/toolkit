@@ -47,8 +47,13 @@ powershell -ExecutionPolicy Bypass -File scripts\gui.ps1 -Release
 | `cargo run -p toolkit-gui`（debug） | `devUrl` → `http://localhost:1420` | **需要**：另一终端先跑 `npm --prefix ui run dev` |
 | `cargo run --release -p toolkit-gui` | `ui/dist` 静态文件 | 不需要 |
 
-> ⚠️ **常见报错「拒绝连接 / connection refused」就是这条**：debug 构建会去连 1420，
-> 而 Vite 没启动。要么开 Vite，要么用 `--release`，或者直接用上面的脚本。
+> ⚠️ **两种"拒绝"含义完全不同，别混**：
+>
+> | 报错 | 真正原因 | 处理 |
+> |---|---|---|
+> | WebView 里「拒绝连接 / 无法访问此页面」 | debug 构建要连 `devUrl`，但 Vite 没起；或 Vite 只监听了 IPv6 `::1` 而 WebView 连 `127.0.0.1` | 用 `scripts\gui.ps1`，或 `-Release`。Vite 已固定 `host: 127.0.0.1` |
+> | 终端里 `拒绝访问 (os error 5)` | **旧的 toolkit-gui.exe 还在运行**，锁住了 `target\debug\toolkit-gui.exe`，cargo 无法覆盖 | 关掉窗口；脚本会自动清理残留进程 |
+> | `'tsc' 不是内部或外部命令` | `node_modules` 是在 WSL 里用 Linux npm 装的，缺 `.cmd` 垫片 | 删掉 `ui/node_modules`，用 Windows 的 npm 重装 |
 
 > ⚠️ **不要在 WSL 里 `npm install` 后再用 Windows 的 npm/cargo 构建 GUI**：
 > Linux 装的 `node_modules/.bin` 是符号链接、没有 `.cmd`，Windows 侧会报

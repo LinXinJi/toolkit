@@ -26,6 +26,15 @@ Push-Location $root
 $vite = $null
 
 try {
+    # 残留的 GUI 进程会锁住 target\debug\toolkit-gui.exe，
+    # 让 cargo 直接报「拒绝访问 (os error 5)」——先清掉
+    $stale = Get-Process -Name toolkit-gui -ErrorAction SilentlyContinue
+    if ($stale) {
+        Write-Host ("关闭残留 GUI 进程 " + $stale.Count + " 个（否则 cargo 会报拒绝访问）…") -ForegroundColor Yellow
+        $stale | Stop-Process -Force -ErrorAction SilentlyContinue
+        Start-Sleep -Milliseconds 600
+    }
+
     if (-not (Test-Path 'ui\node_modules')) {
         Write-Host '安装前端依赖（首次较慢，约 1~4 分钟）…' -ForegroundColor Cyan
         npm --prefix ui install
@@ -52,7 +61,7 @@ try {
         $ready = $false
         for ($i = 0; $i -lt 60; $i++) {
             try {
-                $r = Invoke-WebRequest -Uri 'http://localhost:1420' -TimeoutSec 1 -UseBasicParsing
+                $r = Invoke-WebRequest -Uri 'http://127.0.0.1:1420' -TimeoutSec 1 -UseBasicParsing
                 if ($r.StatusCode -eq 200) { $ready = $true; break }
             }
             catch { Start-Sleep -Milliseconds 500 }
