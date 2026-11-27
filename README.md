@@ -12,7 +12,7 @@
 | 阶段 | 状态 |
 |---|---|
 | M0 地基（workspace / DB 迁移 / 便携判定 / 介质自适应 / 单写者 actor / CLI） | ✅ 完成 |
-| M1 索引内核（目录扫描 / PE 解析 / 图标 / 增量指纹 / 中文 FTS / DSL） | ⬜ 待开始 |
+| M1 索引内核（PE 解析 / 目录扫描 / 增量指纹 / 中文 FTS / DSL） | ✅ 完成 |
 | M1.5 Tauri GUI（工具型三栏 UI + IPC） | ⬜ 待开始 |
 | M2 发现与启动（注册表 / 开始菜单 / AppX / 启动器） | ⬜ |
 | M2.5 溯源与换机还原 | ⬜ |
@@ -25,7 +25,9 @@
 ```bash
 cargo build --release
 ./target/release/toolkit.exe doctor    # 看数据目录 / 介质判定 / journal 决策
-./target/release/toolkit.exe demo -c 50000   # 生成 5 万条假数据做性能验证
+./target/release/toolkit.exe scan "C:\Program Files"   # 扫描并建立索引（增量）
+./target/release/toolkit.exe scan "C:\Windows" --dry-run  # 只统计不写库
+./target/release/toolkit.exe demo -c 50000   # 生成 5 万条假数据做写入性能验证
 ./target/release/toolkit.exe search 解压
 ./target/release/toolkit.exe search "kind:cli git" -l 5
 ./target/release/toolkit.exe backup
@@ -58,7 +60,7 @@ data/
 ## 测试
 
 ```bash
-cargo test          # 41 个测试：分词/DSL/便携判定/介质/迁移/写入/检索/并发/备份
+cargo test          # 54 个测试：分词/DSL/便携判定/介质/迁移/写入/检索/并发/备份/PE解析/扫描
 ```
 
 ## 结构
@@ -66,6 +68,8 @@ cargo test          # 41 个测试：分词/DSL/便携判定/介质/迁移/写�
 ```
 crates/platform   便携模式判定 + 介质自适应（无第三方依赖）
 crates/core       领域模型 + 中文 bigram 分词 + 检索 DSL（不依赖 tauri/sqlite）
+crates/probe      PE 头解析 + VS_VERSIONINFO 读取（只读必要字节）
 crates/store      SQLite：迁移 / 单写者 actor / 读连接池 / FTS / 仓储
+crates/discover   目录扫描器 + 增量指纹（walk → probe → store 三段流水线）
 cli               toolkit 命令行
 ```

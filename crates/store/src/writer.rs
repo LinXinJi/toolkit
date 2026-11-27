@@ -16,15 +16,22 @@ use toolkit_core::Tool;
 
 use crate::{repo, Error, Result};
 
+/// 在写线程上执行的自定义写操作（必须自己保证幂等/事务语义）
+pub type WriteOp = Box<dyn FnOnce(&Connection) -> Result<()> + Send>;
+
 pub enum WriteCmd {
     /// 批量 upsert（一次事务）
     Tools(Vec<Tool>),
+    /// 扫描批次：工具 + 指纹一起写，一个事务搞定
+    Batch(Vec<Tool>, Vec<repo::CacheRow>),
     Delete(i64),
     Setting(String, String),
     /// (tool_id, 启动时间戳)
     Launch(i64, i64),
+    /// 扫描过程增量更新：写 scans.note 进度
+    ScanMark(i64, String),
     /// 逃生口：需要事务语义的复杂写操作（如 VACUUM INTO）
-    Fn(Box<dyn FnOnce(&Connection) -> Result<()> + Send>),
+    Fn(WriteOp),
     Flush(Sender<()>),
     Shutdown(Sender<()>),
 }
@@ -196,6 +203,20 @@ fn apply(conn: &Connection, cmd: WriteCmd) -> Result<()> {
             for t in &tools {
                 repo::upsert_tool(conn, t)?;
             }
+        }
+        WriteCmd::Batch(tools, cache) => {
+            for t in &tools {
+                repo::upsert_tool(conn, t)?;
+            }
+            for row in &cache {
+                repo::upsert_cache(conn, row)?;
+            }
+        }
+        WriteCmd::ScanMark(id, note) => {
+            conn.execute(
+                "UPDATE scans SET note=?2 WHERE id=?1",
+                rusqlite::params![id, note],
+            )?;
         }
         WriteCmd::Delete(id) => repo::delete_tool(conn, id)?,
         WriteCmd::Setting(k, v) => repo::set_setting(conn, &k, &v)?,

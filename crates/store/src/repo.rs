@@ -217,23 +217,126 @@ pub fn record_launch(conn: &Connection, tool_id: i64, ts: i64) -> Result<()> {
     Ok(())
 }
 
+/// 增量扫描指纹行。一次性批量写入，不要逐条 execute。
+#[derive(Debug, Clone, PartialEq)]
+pub struct CacheRow {
+    pub path_key: String,
+    pub root_id: i64,
+    pub size: i64,
+    pub mtime: i64,
+    pub head_hash: Option<String>,
+    /// pe|script|doc|skip|dir
+    pub verdict: String,
+    pub sig_json: Option<String>,
+    pub checked_at: i64,
+}
+
+pub fn upsert_cache(conn: &Connection, row: &CacheRow) -> Result<()> {
+    conn.prepare_cached(
+        "INSERT INTO file_cache(path_key, root_id, size, mtime, head_hash, verdict, sig_json, checked_at)
+         VALUES (?1,?2,?3,?4,?5,?6,?7,?8)
+         ON CONFLICT(path_key) DO UPDATE SET
+           root_id=excluded.root_id, size=excluded.size, mtime=excluded.mtime,
+           head_hash=excluded.head_hash, verdict=excluded.verdict,
+           sig_json=excluded.sig_json, checked_at=excluded.checked_at",
+    )?
+    .execute(params![
+        row.path_key,
+        row.root_id,
+        row.size,
+        row.mtime,
+        row.head_hash,
+        row.verdict,
+        row.sig_json,
+        row.checked_at
+    ])?;
+    Ok(())
+}
+
+/// 预载某个 root 的指纹：(size, mtime)。
+/// 扫描 5 万个文件时逐条查库是主要开销，必须整表载入内存做比对。
+pub fn load_cache(
+    conn: &Connection,
+    root_id: i64,
+) -> Result<std::collections::HashMap<String, (i64, i64)>> {
+    let mut stmt = conn.prepare(
+        "SELECT path_key, ifnull(size,0), ifnull(mtime,0) FROM file_cache WHERE root_id=?1",
+    )?;
+    let rows = stmt.query_map(params![root_id], |r| {
+        Ok((
+            r.get::<_, String>(0)?,
+            (r.get::<_, i64>(1)?, r.get::<_, i64>(2)?),
+        ))
+    })?;
+    let mut map = std::collections::HashMap::new();
+    for r in rows {
+        let (k, v) = r?;
+        map.insert(k, v);
+    }
+    Ok(map)
+}
+
+/// 扫描根登记（同路径复用）。
+pub fn upsert_root(
+    conn: &Connection,
+    path: &str,
+    kind: &str,
+    volume_id: Option<&str>,
+) -> Result<i64> {
+    if let Some(id) = conn
+        .query_row("SELECT id FROM roots WHERE path=?1", params![path], |r| {
+            r.get::<_, i64>(0)
+        })
+        .optional()?
+    {
+        return Ok(id);
+    }
+    conn.execute(
+        "INSERT INTO roots(path, kind, volume_id, enabled) VALUES(?1,?2,?3,1)",
+        params![path, kind, volume_id],
+    )?;
+    Ok(conn.last_insert_rowid())
+}
+
+pub fn list_by_status(conn: &Connection, root_id: Option<i64>, limit: usize) -> Result<Vec<Tool>> {
+    let sql = format!(
+        "SELECT {TOOL_COLS} FROM tools t WHERE t.status<>'ok' \
+         AND (?1 IS NULL OR t.root_id = ?1) ORDER BY t.name LIMIT ?2"
+    );
+    let mut stmt = conn.prepare(&sql)?;
+    let rows = stmt.query_map(params![root_id, limit.max(1) as i64], map_tool)?;
+    let mut out = Vec::new();
+    for r in rows {
+        out.push(r?);
+    }
+    Ok(out)
+}
+
 pub fn stats(conn: &Connection) -> Result<Stats> {
-    let mut s = Stats::default();
-    s.total = count(conn)?;
-    s.favorites = conn.query_row("SELECT count(*) FROM tools WHERE favorite=1", [], |r| {
+    let total = count(conn)?;
+    let favorites: i64 = conn.query_row("SELECT count(*) FROM tools WHERE favorite=1", [], |r| {
         r.get(0)
     })?;
-    s.missing = conn.query_row("SELECT count(*) FROM tools WHERE status<>'ok'", [], |r| {
+    let missing: i64 = conn.query_row("SELECT count(*) FROM tools WHERE status<>'ok'", [], |r| {
         r.get(0)
     })?;
-    s.launches = conn.query_row("SELECT count(*) FROM launches", [], |r| r.get(0))?;
+    let launches: i64 = conn.query_row("SELECT count(*) FROM launches", [], |r| r.get(0))?;
+
+    let mut by_kind = std::collections::BTreeMap::new();
     let mut stmt = conn.prepare("SELECT kind, count(*) FROM tools GROUP BY kind")?;
     let rows = stmt.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?)))?;
     for r in rows {
         let (k, n) = r?;
-        s.by_kind.insert(k, n);
+        by_kind.insert(k, n);
     }
-    Ok(s)
+
+    Ok(Stats {
+        total,
+        favorites,
+        missing,
+        launches,
+        by_kind,
+    })
 }
 
 /// 检索：FTS + 过滤 + 排序。

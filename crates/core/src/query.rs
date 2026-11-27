@@ -35,9 +35,10 @@ impl Default for SearchQuery {
 
 impl SearchQuery {
     pub fn new(free: &str) -> Self {
-        let mut q = Self::default();
-        q.free = free.trim().to_string();
-        q
+        SearchQuery {
+            free: free.trim().to_string(),
+            ..Default::default()
+        }
     }
 
     pub fn is_empty_filter(&self) -> bool {

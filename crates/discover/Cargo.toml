@@ -1,0 +1,18 @@
+[package]
+name = "toolkit-discover"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+toolkit-core = { path = "../core" }
+toolkit-probe = { path = "../probe" }
+toolkit-store = { path = "../store" }
+walkdir = "2"
+rayon = "1"
+tracing = "0.1"
+serde_json = "1.0.154"
+
+[dev-dependencies]
+tempfile = "3"
+toolkit-platform = { path = "../platform" }

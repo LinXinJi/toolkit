@@ -11,6 +11,7 @@ pub mod pool;
 pub mod repo;
 pub mod writer;
 
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
 use rusqlite::{Connection, OpenFlags};
@@ -39,6 +40,17 @@ pub enum Error {
 }
 
 pub type Result<T> = std::result::Result<T, Error>;
+
+/// 一次扫描的汇总（用于回写 scans 表 + CLI 输出）
+#[derive(Debug, Clone, Default)]
+pub struct ScanOutcome {
+    pub roots: i64,
+    pub seen: i64,
+    pub added: i64,
+    pub updated: i64,
+    pub errors: i64,
+    pub note: String,
+}
 
 pub struct Store {
     pub db_path: PathBuf,
@@ -200,6 +212,83 @@ impl Store {
         self.flush()
     }
 
+    /// 扫描批次：工具 + 指纹同一事务写入（一个批 500 条时最重要的一条路径）
+    pub fn upsert_batch(&self, tools: Vec<Tool>, cache: Vec<repo::CacheRow>) -> Result<()> {
+        if tools.is_empty() && cache.is_empty() {
+            return Ok(());
+        }
+        self.submit(WriteCmd::Batch(tools, cache))?;
+        self.flush()?;
+        if let Some(e) = self.write_errors().into_iter().next() {
+            return Err(Error::Msg(e));
+        }
+        Ok(())
+    }
+
+    /// 登记扫描根，返回 root_id（同路径复用）
+    pub fn ensure_root(&self, path: &str, kind: &str) -> Result<i64> {
+        let volume = self.media.volume_id.clone();
+        let p = path.to_string();
+        let k = kind.to_string();
+        self.write_wait(move |conn| repo::upsert_root(conn, &p, &k, volume.as_deref()))
+    }
+
+    /// 预载一个 root 的指纹表（扫描前调一次，避免 5 万次查询）
+    pub fn load_cache(&self, root_id: i64) -> Result<HashMap<String, (i64, i64)>> {
+        let conn = self.readers.get()?;
+        repo::load_cache(&conn, root_id)
+    }
+
+    /// 开一次扫描记录，返回 scan_id
+    pub fn begin_scan(&self, mode: &str) -> Result<i64> {
+        let now = toolkit_platform::now_ms();
+        let m = mode.to_string();
+        self.write_wait(move |conn| {
+            conn.execute(
+                "INSERT INTO scans(started, mode) VALUES(?1,?2)",
+                rusqlite::params![now, m],
+            )?;
+            Ok(conn.last_insert_rowid())
+        })
+    }
+
+    /// 扫描进度落库（崩溃后可看出死在哪一步）
+    pub fn scan_mark(&self, scan_id: i64, note: impl Into<String>) -> Result<()> {
+        self.submit(WriteCmd::ScanMark(scan_id, note.into()))?;
+        self.flush()
+    }
+
+    pub fn finish_scan(&self, scan_id: i64, s: &ScanOutcome) -> Result<()> {
+        let now = toolkit_platform::now_ms();
+        let roots = s.roots;
+        let seen = s.seen;
+        let changed = s.added + s.updated;
+        let errors = s.errors;
+        let note = s.note.clone();
+        self.write_wait(move |conn| {
+            conn.execute(
+                "UPDATE scans SET finished=?2, roots=?3, seen=?4, updated=?5, errors=?6, note=?7 WHERE id=?1",
+                rusqlite::params![scan_id, now, roots, seen, changed, errors, note],
+            )?;
+            Ok(())
+        })
+    }
+
+    /// 在写线程上同步执行一段自定义写操作并等待结果。
+    /// 用于需要返回值的写（新建扫描记录、计数回读），仍然只走单写者。
+    pub fn write_wait<T, F>(&self, f: F) -> Result<T>
+    where
+        T: Send + 'static,
+        F: FnOnce(&Connection) -> Result<T> + Send + 'static,
+    {
+        let (tx, rx) = std::sync::mpsc::channel::<Result<T>>();
+        self.submit(WriteCmd::Fn(Box::new(move |conn| {
+            let _ = tx.send(f(conn));
+            Ok(())
+        })))?;
+        rx.recv().map_err(|_| Error::WriterClosed)?
+    }
+
     pub fn set_setting(&self, key: &str, value: &str) -> Result<()> {
         self.submit(WriteCmd::Setting(key.to_string(), value.to_string()))?;
         self.flush()
@@ -262,6 +351,12 @@ impl Store {
     pub fn get_by_path_key(&self, key: &str) -> Result<Option<Tool>> {
         let conn = self.readers.get()?;
         repo::get_by_path_key(&conn, key)
+    }
+
+    /// 已标记失效的工具（重新扫描前用它拿到旧记录对比）
+    pub fn list_by_status(&self, root_id: Option<i64>, limit: usize) -> Result<Vec<Tool>> {
+        let conn = self.readers.get()?;
+        repo::list_by_status(&conn, root_id, limit)
     }
 
     pub fn count(&self) -> Result<i64> {

@@ -53,10 +53,57 @@
   （批量事务 + 错误上报）、读连接池（`query_only`）、FTS upsert、`VACUUM INTO` 热备
 * `cli`：`doctor / stats / add / list / search / demo / backup / reset`
 
-## 下一步（M1）待办
+## M1 交付与实测（PE 解析 + 目录扫描 + 增量指纹）
 
-1. `crates/probe`：PE 头解析（arch / subsystem / `VS_FIXEDFILEINFO` 版本）—— 只读前 4KB
-2. `crates/discover`：目录扫描器 + `file_cache` 增量指纹 + 进度事件流
-3. 图标提取 → `data/icons/<key>.png`（不存 BLOB）
-4. M1.5 Tauri 2 壳 + 工具型三栏 UI（虚拟滚动 + `Ctrl+K` 聚焦搜索）
-5. 扫描性能验证：5 万 PE 文件 ≤ 60 s（rayon 并行 + 有界通道背压）
+### 实测数据（release / NTFS / i5 级桌面机）
+
+| 场景 | 文件数 | 工具数 | 耗时 | 备注 |
+|---|---|---|---|---|
+| `C:\Windows`（跳 WinSxS） | 62 864 | 1 701 | 4.0 s | 首跑 9.0 s |
+| `C:\Program Files` | 42 812 | 718 | 1.8 s | 冷缓存首次 65 s（见下） |
+| `C:\Program Files (x86)` | 37 539 | 999 | 3.4 s | |
+| 三根合计（单进程） | 143 215 | 3 418 | **9.2 s** | 方案目标：5 万文件 ≤ 60 s ✅ |
+| **增量重扫**（同三根） | 143 215 | 0 新探测 | **7.5 s** | 全部命中指纹，0 次 PE 读取 |
+| `C:\Windows\System32` 首扫 | 4 637 | 638 | 614 ms | |
+| 同目录增量 | 4 637 | 0 新探测 | 70 ms | |
+
+元数据覆盖率（638 个 System32 工具实测）：版本 **96.6%**、厂商 96%、
+描述 96%、头部指纹 100%。抽样正确性：
+
+```
+cmd.exe      cli  10.0.26100.9818  x64/console  Windows Command Processor
+notepad.exe  exe  10.0.26100.9818  x64/gui      Notepad
+curl.exe     cli  8.22.0           x64/console  The curl executable   signed:true
+```
+
+> ⚠️ **测量陷阱（自己踩到了）**：同一命令首次跑出 140 s，第二遍 9.2 s，差 15 倍。
+> 原因是冷缓存下 `C:\Program Files` 的 4 万条目元数据首次触碰（含 Defender 实时扫描）。
+> 教训：扫描类指标必须报“冷/热”两个数，否则会误判成代码问题（当时差点去查
+> `upsert_tool` 和 FTS）。定位手法：先跑 `--dry-run` 把“遍历”与“写库”分开——
+> dry-run 3 s、全流程 65 s，立刻证明慢在那一段。
+
+### 三个实现决策
+
+1. **用 PE 的 subsystem 判 CLI/GUI，不用扩展名**
+   `cmd.exe`、`curl.exe` 的 subsystem=console → `ToolKind::Cli`；`notepad.exe` = gui → `Exe`。
+   这比按文件名/扩展名猜可靠得多，也直接服务 M2“要不要挂终端”。
+2. **指纹 = size + mtime，预载成 HashMap**
+   5 万文件逐条查库，光查询就赢掉扫描预算；一次 `SELECT` 把整个 root 载入内存。
+   读失败（权限）**不写指纹**，下次仍会重试，避免把暂时读不到的文件永久标成死文件。
+3. **产品名/签名状态进 `extra` JSON，不占正式列**
+   `product_name`（如 cmd.exe → "Microsoft® Windows® Operating System"）和
+   `signed`（证书表非空）都不进 schema，避免为了两个可选字段再迁移一次。
+
+### 待补
+
+* 图标提取（`data/icons/<key>.png`）与 `--depth` 之外的白名单/黑名单
+* 失效清理：`list_by_status` / `repo::list_by_status` 已就位，阈值策略待 M2 一起定
+* 61 个读/解析失败全部是无权限目录（WindowsApps 等），建议 UI 上汇总成“跳过 N 项”
+
+## 下一步（M1.5）
+
+1. Tauri 2 壳 + 工具型三栏 UI（左分类树 · 中虚拟滚动列表 · 右详情），深色优先
+2. `Ctrl+K` 聚焦搜索；扫描进度用事件流分段推送（后端按 batch 发 event）
+3. 图标提取（用 `SHGetFileInfo`，写 PNG 到 `data/icons/`）
+4. 冷启 ≤ 500 ms 达标验证（1 万条库）
+

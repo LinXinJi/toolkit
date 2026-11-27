@@ -9,6 +9,7 @@ use anyhow::{Context, Result};
 use clap::{Parser, Subcommand};
 use toolkit_core::model::Tool;
 use toolkit_core::{query, SearchQuery};
+use toolkit_discover::{scan_path, RootKind, ScanOptions, ScanStats};
 use toolkit_platform::portable::{exe_dir, DataDir};
 use toolkit_store::Store;
 use tracing_subscriber::EnvFilter;
@@ -65,6 +66,23 @@ enum Cmd {
         #[arg(short, long, default_value_t = 20)]
         limit: usize,
     },
+    /// 扫描目录，建立/更新工具索引
+    Scan {
+        /// 要扫描的目录（可多个）
+        paths: Vec<PathBuf>,
+        /// 递归深度（默认不限；1 = 只看直接子项）
+        #[arg(short, long)]
+        depth: Option<usize>,
+        /// 忽略指纹缓存，全部重新探测
+        #[arg(short, long)]
+        force: bool,
+        /// 只统计不写库
+        #[arg(long)]
+        dry_run: bool,
+        /// 按 PATH 目录处理（只看一层）
+        #[arg(long)]
+        env: bool,
+    },
     /// 生成假数据，用于验证写入/检索性能
     Demo {
         #[arg(short, long, default_value_t = 1000)]
@@ -118,6 +136,13 @@ fn main() -> Result<()> {
             eprintln!("-- {} 条，{ms:.2} ms", hits.len());
             Ok(())
         }
+        Cmd::Scan {
+            paths,
+            depth,
+            force,
+            dry_run,
+            env,
+        } => scan(&store, paths, depth, force, dry_run, env),
         Cmd::Demo { count } => demo(&store, count),
         Cmd::Backup { out } => backup(&store, &data, out),
         Cmd::Reset { yes } => reset(&store, yes),
@@ -221,15 +246,99 @@ fn add(
     Ok(())
 }
 
+fn scan(
+    store: &Store,
+    paths: Vec<PathBuf>,
+    depth: Option<usize>,
+    force: bool,
+    dry_run: bool,
+    env_mode: bool,
+) -> Result<()> {
+    if paths.is_empty() {
+        anyhow::bail!("请至少给一个目录，例如：toolkit scan \"C:\\Program Files\"");
+    }
+
+    let opts = ScanOptions {
+        max_depth: if env_mode { Some(1) } else { depth },
+        force,
+        dry_run,
+        ..Default::default()
+    };
+    let kind = if env_mode {
+        RootKind::PathEnv
+    } else {
+        RootKind::Dir
+    };
+
+    let mut grand = ScanStats::default();
+    let mut grand_ms: u128 = 0;
+
+    for raw in &paths {
+        let p = std::path::absolute(raw).unwrap_or_else(|_| raw.clone());
+        if !p.is_dir() {
+            eprintln!("跳过（不是目录）: {}", p.display());
+            continue;
+        }
+        let t0 = std::time::Instant::now();
+        let last_tick = std::cell::Cell::new(t0);
+        let stats = scan_path(store, &p, kind, &opts, |s| {
+            if last_tick.get().elapsed().as_millis() >= 400 {
+                eprint!(
+                    "\r    seen={:<7} probed={:<7} tools={:<6} cached={:<7}",
+                    s.seen, s.probed, s.tools_found, s.skipped_cached
+                );
+                last_tick.set(std::time::Instant::now());
+            }
+        })?;
+        let ms = t0.elapsed().as_millis();
+        eprint!("\r{}\r", " ".repeat(72));
+
+        println!(
+            "{:<52} seen {:<6} tools {:<5} cached {:<6} {} ms",
+            truncate(&p.display().to_string(), 50),
+            stats.seen,
+            stats.tools_found,
+            stats.skipped_cached,
+            ms
+        );
+        if stats.errors > 0 {
+            eprintln!("    ! {} 个文件读/解析失败（已跳过）", stats.errors);
+        }
+
+        grand.seen += stats.seen;
+        grand.ignored += stats.ignored;
+        grand.skipped_cached += stats.skipped_cached;
+        grand.probed += stats.probed;
+        grand.tools_found += stats.tools_found;
+        grand.errors += stats.errors;
+        grand_ms += ms;
+    }
+
+    println!();
+    println!(
+        "合计 {} 个文件 → 探测 {}（跳缓存 {}）→ 工具 {}，失败 {}，耗时 {} ms",
+        grand.seen, grand.probed, grand.skipped_cached, grand.tools_found, grand.errors, grand_ms
+    );
+    if grand.probed > 0 && grand_ms > 0 {
+        println!(
+            "吞吐 {:.0} 探测/秒",
+            grand.probed as f64 * 1000.0 / grand_ms as f64
+        );
+    }
+    if dry_run {
+        println!("(dry-run：本次未写入数据库)");
+    } else {
+        println!("库内共 {} 条工具", store.count()?);
+    }
+    Ok(())
+}
+
 fn print_list(hits: &[toolkit_core::model::ToolSummary]) {
     if hits.is_empty() {
         println!("(无结果)");
         return;
     }
-    println!(
-        "{:>5}  {:<8} {:<10} {:<28} {}",
-        "ID", "类型", "版本", "名称", "路径"
-    );
+    println!("{:>5}  {:<8} {:<10} {:<28} 路径", "ID", "类型", "版本", "名称");
     for h in hits {
         println!(
             "{:>5}  {:<8} {:<10} {:<28} {}",
