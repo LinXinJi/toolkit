@@ -832,6 +832,39 @@ scoop/choco 目录特征 → `A`、msi ProductCode → `D`、官网 URL → `B`�
 
 ---
 
+### `pkg` — 离线安装包仓
+
+```powershell
+.\toolkit.exe pkg list                        # 已缓存的包 + 总占用
+.\toolkit.exe pkg import <文件> [--tool X]     # 登记本地安装包（无网/手动下载）
+.\toolkit.exe pkg fetch <工具> [--url U]       # 下载安装包进包仓（系统 curl）
+.\toolkit.exe pkg verify                      # 重算哈希，检查是否损坏
+.\toolkit.exe pkg prune [--all|--unlinked] [--dry-run]
+```
+
+* 文件按 **sha256 命名**存在 `data/pkgs/`，天然去重，不怕同名覆盖
+* `verify` 每次都**重算哈希**（不信数据库里的字节数），发现问题返回非 0
+* `prune` 默认只清理"文件已丢失"的记录；`--unlinked` 清没关联工具的；`--all` 全清
+* 缓存的包**只给自己跨机重装**，不要随产品分发（许可风险）
+
+配套的离线还原：
+
+```powershell
+.\toolkit.exe restore --offline
+```
+```
+离线模式：只使用 data/pkgs 下已缓存的安装包
+  安装  E  artifact  app   -   离线包已缓存（16 字节）
+```
+没缓存的会明确转人工，而不是假装能装：
+```
+  人工  E  -  app   -   离线模式：没有缓存的安装包（先在有网机器上 `pkg fetch`）
+```
+
+安装方式：`.msi` 用 `msiexec /qb` 半静默；`.exe` 安装器**交互式**跑（各家的静默参数不同，猜错更危险）。
+
+---
+
 ### `export` — 导出人读清单
 
 ```powershell

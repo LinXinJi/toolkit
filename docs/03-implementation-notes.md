@@ -543,3 +543,34 @@ indeterminate 的无限循环动画。
 
 **教训**：用"某个数值等于 0"来表达状态，总会在"这个数值本来就是 0"的场景里翻车；
 状态该有名字就给它一个名字（`running` + `runningKind`），而不是从别的字段反推。
+
+## M2.6 离线包仓（实测）
+
+### 做的事
+* `crates/install/src/artifact.rs`：按 sha256 落盘、下载（系统 `curl`）、校验、清理
+* `FileInstaller` 适配器（channel = `artifact`）：`.msi` → `msiexec /i /qb`；`.exe` → 交互式
+* `PlanFilter.prefer_local` + `PlanItem.local_file`：`restore --offline`
+* CLI：`pkg list|import|fetch|verify|prune`
+
+### 三个设计取舍
+1. **文件名就是 sha256**：天然去重，不怕同名覆盖；`artifacts.sha256` 上有 UNIQUE 约束
+2. **下载用系统 `curl.exe`**（Win10 1803+ 内置），不引 reqwest/openssl 那一坨依赖
+3. **校验永远重算哈希**，不信 DB 里的字节数——防半截文件、防被替换
+4. `.exe` 安装器**不猜静默参数**：各家 `/S`、`/silent`、`/VERYSILENT` 都不一样，
+   猜错了可能装错组件甚至删东西。所以交互式跑，让用户点下一步
+
+### 实测（真实命令）
+| 步骤 | 结果 |
+|---|---|
+| `pkg import setup.msi --tool 1` | 落盘 `pkgs/<sha256>.msi`（16 B），DB 记录 id=1 |
+| 同文件再 import | 不产生第二条（UNIQUE + 去重） |
+| `pkg verify` | 1 个包 0 问题 |
+| 篡改文件后 `pkg verify` | 报"1 个有问题"，**退出码 1** |
+| `pkg prune --dry-run` / `pkg prune` | 报将删除 1 个 / 真删 1 个 |
+| `restore --offline`（有包） | `安装 E artifact app — 离线包已缓存（16 字节）` |
+| `restore --offline`（无包） | `人工 E - app — 离线模式：没有缓存的安装包` |
+
+### 边界
+* 缓存包**只给自己跨机重装**，不要随产品分发（许可风险），文档与 `--with-pkgs` 导出均有提示
+* 压缩包（`.zip`）不自动装：解压到哪、算不算便携工具属于策略问题，留人工
+* 离线还原目前一次只跑一个安装器（`.exe` 是交互式的，无法并发）

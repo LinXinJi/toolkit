@@ -674,3 +674,31 @@ impl Store {
         repo::list_confirmed(&conn, limit)
     }
 }
+
+// ── 离线安装包仓（docs/02 §3.2）──────────────────────────────────────────
+pub use repo::ArtifactRow;
+
+impl Store {
+    pub fn add_artifact(&self, a: ArtifactRow) -> Result<i64> {
+        self.write_wait(move |conn| repo::insert_artifact(conn, &a))
+    }
+
+    pub fn list_artifacts(&self, limit: usize) -> Result<Vec<ArtifactRow>> {
+        let conn = self.readers.get()?;
+        repo::list_artifacts(&conn, limit)
+    }
+
+    pub fn artifact_for_tool(&self, tool_id: i64) -> Result<Option<ArtifactRow>> {
+        let conn = self.readers.get()?;
+        repo::artifact_for_tool(&conn, tool_id)
+    }
+
+    pub fn delete_artifact(&self, id: i64) -> Result<()> {
+        self.write_wait(move |conn| repo::delete_artifact(conn, id))
+    }
+
+    pub fn artifacts_total_bytes(&self) -> Result<i64> {
+        let conn = self.readers.get()?;
+        repo::artifacts_total_bytes(&conn)
+    }
+}

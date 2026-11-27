@@ -9,12 +9,17 @@
 //! * 逐项落库，中断可续；每项保留命令行与尾部 8KB 日志
 
 pub mod adapters;
+pub mod artifact;
 pub mod executor;
 pub mod manifest;
 pub mod plan;
 pub mod resolver;
 
 pub use adapters::{AdapterOutcome, CommandSpec, InstallerAdapter};
+pub use artifact::{
+    fetch, find_for_tool, pkg_dir, prune, sha256_file, store_file, verify_all, PruneMode,
+    PruneReport,
+};
 pub use executor::{execute, resume, ExecOptions, RunSummary};
 pub use manifest::Manifest;
 pub use plan::{Action, PlanFilter, PlanItem, RestorePlan};

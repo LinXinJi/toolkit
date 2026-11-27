@@ -169,6 +169,22 @@ copy target\release\toolkit.exe F:\wiz\my-tool.exe    # 先造个假工具
 - [ ] `import` 对匹配不上的工具**逐条报出**，不静默丢弃
 - [ ] 真装（可选，会真的动系统）：`restore --tier A --yes`，中途 Ctrl-C 后再 `restore --resume <ID>` 能接着跑
 
+### 2.10 离线包仓（M2.6）
+
+```powershell
+.\target\release\toolkit.exe --data-dir F:\accept-pkg pkg import <某个.msi> --tool 1
+.\target\release\toolkit.exe --data-dir F:\accept-pkg pkg list
+.\target\release\toolkit.exe --data-dir F:\accept-pkg pkg verify
+.\target\release\toolkit.exe --data-dir F:\accept-pkg restore --offline
+```
+
+- [ ] `pkg import` 后 `data/pkgs/` 下出现以 sha256 命名的文件
+- [ ] 同一文件再 import 一次 → 不产生第二条记录（去重）
+- [ ] 篡改包文件后 `pkg verify` 报"有问题"且**退出码非 0**
+- [ ] 删掉包文件后 `pkg prune --dry-run` 报将删除、`pkg prune` 真删
+- [ ] `restore --offline` 对有缓存的工具显示"安装 / 离线包已缓存"
+- [ ] 没有缓存的工具显示"人工 / 离线模式：没有缓存的安装包"（不许假装能装）
+
 ### 2.8 开始菜单与 UWP 发现（M2b）
 
 ```powershell

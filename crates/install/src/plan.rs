@@ -44,6 +44,8 @@ pub struct PlanItem {
     /// 为什么是这个动作（给人看的）
     pub reason: String,
     pub resolved_version: Option<String>,
+    /// 离线模式下缓存的安装包路径（channel = "artifact" 时有效）
+    pub local_file: Option<String>,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -94,6 +96,8 @@ pub struct PlanFilter {
     pub include_present: bool,
     /// 只出人工清单（不做自动安装）
     pub manual_only: bool,
+    /// 离线模式：只从本地包仓装，不联网
+    pub prefer_local: bool,
 }
 
 impl PlanFilter {

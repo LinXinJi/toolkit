@@ -220,9 +220,48 @@ impl InstallerAdapter for Choco {
     }
 }
 
+/// 从本地缓存的安装包装（离线还原用）。
+///
+/// `.msi` 用 `msiexec /qb` 半静默；`.exe` 安装器的静默参数各家不同，
+/// 猜错了反而危险，所以**交互式**跑（你点下一步），并在日志里说明。
+pub struct FileInstaller;
+
+impl InstallerAdapter for FileInstaller {
+    fn channel(&self) -> &'static str {
+        "artifact"
+    }
+    fn available(&self) -> bool {
+        true
+    }
+    fn command(&self, item: &PlanItem) -> Option<CommandSpec> {
+        let path = item.local_file.clone()?;
+        let lower = path.to_ascii_lowercase();
+        if lower.ends_with(".msi") {
+            Some(CommandSpec {
+                program: "msiexec".to_string(),
+                args: vec![
+                    "/i".to_string(),
+                    path,
+                    "/qb".to_string(),
+                    "/norestart".to_string(),
+                ],
+            })
+        } else if lower.ends_with(".exe") {
+            // 交互式：等用户点完
+            Some(CommandSpec {
+                program: path,
+                args: Vec::new(),
+            })
+        } else {
+            None
+        }
+    }
+}
+
 /// 收集本机可用的适配器（探测一次，之后复用）
 pub fn detect_adapters() -> Vec<Box<dyn InstallerAdapter>> {
     let all: Vec<Box<dyn InstallerAdapter>> = vec![
+        Box::new(FileInstaller),
         Box::new(Winget::default()),
         Box::new(Scoop::default()),
         Box::new(Choco::default()),
@@ -249,6 +288,7 @@ mod tests {
             action: Action::Install,
             reason: "test".into(),
             resolved_version: version.map(|v| v.to_string()),
+            local_file: None,
         }
     }
 
@@ -297,6 +337,31 @@ mod tests {
         let mut it = item("winget", "x", None);
         it.reference = None;
         assert!(a.command(&it).is_none());
+    }
+
+    #[test]
+    fn file_installer_handles_msi_and_exe() {
+        let a = FileInstaller;
+        let mut msi = item("artifact", "", None);
+        msi.channel = Some("artifact".into());
+        msi.local_file = Some(r"F:\pkgs\abc.msi".into());
+        let spec = a.command(&msi).expect("msi 应能生成命令");
+        assert_eq!(spec.program, "msiexec");
+        assert!(spec.args.contains(&"/qb".to_string()));
+
+        let mut exe = msi.clone();
+        exe.local_file = Some(r"F:\pkgs\abc.exe".into());
+        let spec = a.command(&exe).expect("exe 应能生成命令");
+        assert!(spec.program.ends_with("abc.exe"));
+        assert!(spec.args.is_empty(), "交互式安装不带参数");
+
+        let mut zip = msi.clone();
+        zip.local_file = Some("/tmp/a.zip".into());
+        assert!(a.command(&zip).is_none(), "压缩包不能自动装");
+
+        let mut none = msi.clone();
+        none.local_file = None;
+        assert!(a.command(&none).is_none());
     }
 
     #[test]

@@ -96,6 +96,26 @@ pub fn build_plan(store: &Store, filter: &PlanFilter) -> toolkit_store::Result<R
                 }
             };
 
+        // 离线模式：只认本地包仓，绝不联网
+        let mut local_file = None;
+        let (mut action, mut channel, mut reference, mut reason) =
+            (action, channel, reference, reason);
+        if filter.prefer_local && action != Action::Skip {
+            match crate::artifact::find_for_tool(store, &store.data_root()?, tool_id)? {
+                Some(a) => {
+                    local_file = Some(a.path.display().to_string());
+                    action = Action::Install;
+                    channel = Some("artifact".to_string());
+                    reference = Some(a.row.filename.clone());
+                    reason = format!("离线包已缓存（{} 字节）", a.row.bytes.unwrap_or(0));
+                }
+                None => {
+                    action = Action::Manual;
+                    reason = "离线模式：没有缓存的安装包（先在有网机器上 `pkg fetch`）".to_string();
+                }
+            }
+        }
+
         items.push(PlanItem {
             tool_id,
             name: tool.name.clone(),
@@ -109,6 +129,7 @@ pub fn build_plan(store: &Store, filter: &PlanFilter) -> toolkit_store::Result<R
             action,
             reason,
             resolved_version: resolved,
+            local_file,
         });
     }
 
@@ -227,6 +248,54 @@ mod tests {
         .unwrap();
         assert_eq!(plan.count(Action::Install), 1, "只有 A 级可装");
         assert_eq!(plan.count(Action::Manual), 1, "D 级被降级为人工");
+    }
+
+    #[test]
+    fn offline_mode_uses_cached_artifact() {
+        let tmp = tempfile::tempdir().unwrap();
+        let store = open_store(&tmp.path().join("data"));
+        let t = add_tool(&store, "offline-tool", "C:\\Not\\Here\\off.exe");
+        add_source(&store, t.id.unwrap(), "winget", "pkg.off", "A");
+
+        // 先模拟"有网时缓存了安装包"
+        let pkg = tmp.path().join("setup.msi");
+        std::fs::write(&pkg, b"fake msi").unwrap();
+        let data_root = store.data_root().unwrap();
+        crate::artifact::store_file(&store, &data_root, &pkg, t.id, None, "manual").unwrap();
+
+        let plan = build_plan(
+            &store,
+            &PlanFilter {
+                prefer_local: true,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        assert_eq!(plan.count(Action::Install), 1);
+        let item = plan.installable().next().unwrap();
+        assert_eq!(item.channel.as_deref(), Some("artifact"));
+        assert!(item.local_file.as_deref().unwrap().ends_with(".msi"));
+    }
+
+    #[test]
+    fn offline_mode_without_artifact_goes_manual() {
+        let tmp = tempfile::tempdir().unwrap();
+        let store = open_store(&tmp.path().join("data"));
+        let t = add_tool(&store, "no-pkg", "C:\\Not\\Here\\nopkg.exe");
+        add_source(&store, t.id.unwrap(), "winget", "pkg.none", "A");
+
+        let plan = build_plan(
+            &store,
+            &PlanFilter {
+                prefer_local: true,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        assert_eq!(plan.count(Action::Install), 0, "没有离线包就不能声称能装");
+        assert_eq!(plan.count(Action::Manual), 1);
+        let item = plan.manual().next().unwrap();
+        assert!(item.reason.contains("离线"), "理由要说清是离线模式: {}", item.reason);
     }
 
     #[test]

@@ -218,6 +218,7 @@ where
         )));
     }
     // 把 DB 行还原成计划项，只留 pending
+    let data_root = store.data_root()?;
     let plan = RestorePlan {
         items: rows
             .iter()
@@ -238,6 +239,15 @@ where
                 action: Action::Install,
                 reason: format!("续跑运行 #{run_id}"),
                 resolved_version: r.resolved_version.clone(),
+                // 离线包装的项目：续跑时重新定位包文件（DB 里只存了文件名）
+                local_file: if r.channel.as_deref() == Some("artifact") {
+                    crate::artifact::find_for_tool(store, &data_root, r.tool_id)
+                        .ok()
+                        .flatten()
+                        .map(|a| a.path.display().to_string())
+                } else {
+                    None
+                },
             })
             .collect(),
     };
@@ -326,6 +336,7 @@ mod tests {
                     action: Action::Install,
                     reason: "test".into(),
                     resolved_version: None,
+                    local_file: None,
                 })
                 .collect(),
         }

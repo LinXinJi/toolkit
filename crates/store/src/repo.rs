@@ -979,6 +979,113 @@ pub fn list_confirmed(conn: &Connection, limit: usize) -> Result<Vec<Tool>> {
     Ok(out)
 }
 
+
+// ── 离线安装包仓（docs/02 §3.2）──────────────────────────────────────────
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct ArtifactRow {
+    pub id: i64,
+    pub sha256: String,
+    pub tool_id: Option<i64>,
+    pub filename: String,
+    pub bytes: Option<i64>,
+    /// installer | msi | zip | other
+    pub kind: Option<String>,
+    pub url: Option<String>,
+    pub fetched_at: Option<i64>,
+    /// download | manual | usb
+    pub origin: Option<String>,
+}
+
+const ARTIFACT_COLS: &str =
+    "id, sha256, tool_id, filename, bytes, kind, url, fetched_at, origin";
+
+pub fn insert_artifact(conn: &Connection, a: &ArtifactRow) -> Result<i64> {
+    conn.prepare_cached(
+        "INSERT INTO artifacts(sha256, tool_id, filename, bytes, kind, url, fetched_at, origin)
+         VALUES(?1,?2,?3,?4,?5,?6,?7,?8)
+         ON CONFLICT(sha256) DO UPDATE SET
+            tool_id=coalesce(excluded.tool_id, tool_id),
+            filename=excluded.filename,
+            bytes=excluded.bytes,
+            kind=coalesce(excluded.kind, kind),
+            url=coalesce(excluded.url, url),
+            fetched_at=coalesce(excluded.fetched_at, fetched_at),
+            origin=coalesce(excluded.origin, origin)",
+    )?
+    .execute(params![
+        a.sha256,
+        a.tool_id,
+        a.filename,
+        a.bytes,
+        a.kind,
+        a.url,
+        a.fetched_at,
+        a.origin,
+    ])?;
+    Ok(conn.query_row(
+        "SELECT id FROM artifacts WHERE sha256=?1",
+        params![a.sha256],
+        |r| r.get(0),
+    )?)
+}
+
+pub fn list_artifacts(conn: &Connection, limit: usize) -> Result<Vec<ArtifactRow>> {
+    let sql = format!("SELECT {ARTIFACT_COLS} FROM artifacts ORDER BY fetched_at DESC LIMIT ?1");
+    let mut stmt = conn.prepare(&sql)?;
+    let rows = stmt.query_map(params![limit.max(1) as i64], map_artifact)?;
+    let mut out = Vec::new();
+    for r in rows {
+        out.push(r?);
+    }
+    Ok(out)
+}
+
+/// 某个工具最近缓存的那个安装包
+pub fn artifact_for_tool(conn: &Connection, tool_id: i64) -> Result<Option<ArtifactRow>> {
+    let sql = format!(
+        "SELECT {ARTIFACT_COLS} FROM artifacts WHERE tool_id=?1 \
+         ORDER BY fetched_at DESC LIMIT 1"
+    );
+    Ok(conn
+        .query_row(&sql, params![tool_id], map_artifact)
+        .optional()?)
+}
+
+pub fn artifact_by_sha(conn: &Connection, sha256: &str) -> Result<Option<ArtifactRow>> {
+    let sql = format!("SELECT {ARTIFACT_COLS} FROM artifacts WHERE sha256=?1");
+    Ok(conn
+        .query_row(&sql, params![sha256], map_artifact)
+        .optional()?)
+}
+
+pub fn delete_artifact(conn: &Connection, id: i64) -> Result<()> {
+    conn.execute("DELETE FROM artifacts WHERE id=?1", params![id])?;
+    Ok(())
+}
+
+pub fn artifacts_total_bytes(conn: &Connection) -> Result<i64> {
+    Ok(conn.query_row(
+        "SELECT ifnull(sum(bytes),0) FROM artifacts",
+        [],
+        |r| r.get(0),
+    )?)
+}
+
+fn map_artifact(row: &Row<'_>) -> rusqlite::Result<ArtifactRow> {
+    Ok(ArtifactRow {
+        id: row.get(0)?,
+        sha256: row.get(1)?,
+        tool_id: row.get(2)?,
+        filename: row.get(3)?,
+        bytes: row.get(4)?,
+        kind: row.get(5)?,
+        url: row.get(6)?,
+        fetched_at: row.get(7)?,
+        origin: row.get(8)?,
+    })
+}
+
 fn map_tool(row: &Row<'_>) -> rusqlite::Result<Tool> {
     let launch_spec_json: String = row.get(8)?;
     let kind: String = row.get(3)?;

@@ -94,7 +94,7 @@ curl -L -o %TEMP%\x.exe <url> && certutil -hashfile x.exe SHA256 && x.exe /S
 - 每条安装都走**统一适配器**，把所有 shell/提权细节关在 `crates/install` 里。
 - 中国网络环境：winget/官方源可能慢 → 允许配置镜像（`scoop` bucket 替换、`winget` 源替换），并支持"下载走代理，安装走直连"。
 
-### 3.2 离线包仓（满足"U 盘换机、零网络"）
+### 3.2 离线包仓（满足"U 盘换机、零网络"）—— ✅ 已实现（M2.6）
 ```text
 data/pkgs/<sha256>.exe        # 安装器原件，按内容哈希命名，天然去重
 data/pkgs/index.json          # 冗余索引，DB 损坏也能靠它救

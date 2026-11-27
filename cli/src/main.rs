@@ -141,6 +141,14 @@ enum Cmd {
         /// 续跑某次未完成的还原
         #[arg(long)]
         resume: Option<i64>,
+        /// 离线模式：只从本地包仓装，不联网（U 盘换机用）
+        #[arg(long)]
+        offline: bool,
+    },
+    /// 离线安装包仓：缓存/校验/清理安装包
+    Pkg {
+        #[command(subcommand)]
+        action: PkgCmd,
     },
     /// 导出人读清单（可进 git、可带走的还原依据）
     Export {
@@ -251,6 +259,7 @@ fn main() -> Result<()> {
             include_present,
             yes,
             resume,
+            offline,
         } => restore(
             &store,
             only,
@@ -259,7 +268,9 @@ fn main() -> Result<()> {
             include_present,
             yes,
             resume,
+            offline,
         ),
+        Cmd::Pkg { action } => pkg(&store, &data, action),
         Cmd::Export { out } => export_manifest(&store, &data, out),
         Cmd::Import { manifest } => import_manifest(&store, manifest),
         Cmd::List { limit } => {
@@ -789,6 +800,7 @@ fn sources(store: &Store, key: &str) -> Result<()> {
 // ── M2.5：换机还原 ────────────────────────────────────────────────────────
 
 #[allow(clippy::too_many_arguments)]
+#[allow(clippy::too_many_arguments)]
 fn restore(
     store: &Store,
     only: Option<String>,
@@ -797,6 +809,7 @@ fn restore(
     include_present: bool,
     yes: bool,
     resume: Option<i64>,
+    offline: bool,
 ) -> Result<()> {
     let adapters = toolkit_install::adapters::detect_adapters();
     if resume.is_none() {
@@ -828,7 +841,11 @@ fn restore(
         tier_max: tier.as_deref().and_then(|t| t.chars().next()),
         include_present,
         manual_only,
+        prefer_local: offline,
     };
+    if offline {
+        println!("离线模式：只使用 data/pkgs 下已缓存的安装包");
+    }
     let plan = toolkit_install::build_plan(store, &filter)?;
     if plan.items.is_empty() {
         println!("没有需要还原的工具（库里已确认的工具都在这台机器上？）。");
@@ -965,4 +982,180 @@ fn icon(store: &Store, data: &DataDir, key: &str, out: Option<PathBuf>) -> Resul
         bytes.len()
     );
     Ok(())
+}
+
+
+// ── 离线包仓（docs/02 §3.2）───────────────────────────────────────────────
+
+#[derive(Subcommand, Debug)]
+enum PkgCmd {
+    /// 列出已缓存的安装包
+    List {
+        #[arg(short, long, default_value_t = 200)]
+        limit: usize,
+    },
+    /// 把本地已下载的安装包登记进包仓（无网/需手动下载时用）
+    Import {
+        /// 安装包路径（.msi/.exe/.zip）
+        file: PathBuf,
+        /// 关联到哪个工具（id 或名字）
+        #[arg(long)]
+        tool: Option<String>,
+    },
+    /// 下载某个工具的安装包进包仓
+    Fetch {
+        /// 工具 id 或名字
+        tool: String,
+        /// 直接给 URL（不给则用该工具记录的官网来源）
+        #[arg(long)]
+        url: Option<String>,
+    },
+    /// 重算所有缓存包的哈希，检查是否完好
+    Verify,
+    /// 清理缓存包
+    Prune {
+        /// 全清
+        #[arg(long)]
+        all: bool,
+        /// 只清理没有关联工具的
+        #[arg(long)]
+        unlinked: bool,
+        /// 只列出将删除的内容，不真删
+        #[arg(long)]
+        dry_run: bool,
+    },
+}
+
+fn pkg(store: &Store, data: &DataDir, action: PkgCmd) -> Result<()> {
+    let root = &data.root;
+    match action {
+        PkgCmd::List { limit } => {
+            let rows = store.list_artifacts(limit)?;
+            if rows.is_empty() {
+                println!("包仓是空的。用 `toolkit pkg fetch <工具>` 或 `toolkit pkg import <文件>` 添加。");
+                return Ok(());
+            }
+            let total = store.artifacts_total_bytes()?;
+            // 中文按双宽显示：表头列宽要比数据列少"汉字数"
+            println!(
+                "{:>4}  {:<6} {:<8} {:>10}  文件名",
+                "ID", "工具", "类型", "大小"
+            );
+            for a in &rows {
+                println!(
+                    "{:>4}  {:<8} {:<10} {:>10}  {}",
+                    a.id,
+                    a.tool_id
+                        .map(|t| t.to_string())
+                        .unwrap_or_else(|| "-".into()),
+                    a.kind.clone().unwrap_or_else(|| "-".into()),
+                    human_bytes(a.bytes.unwrap_or(0) as u64),
+                    a.filename
+                );
+            }
+            println!(
+                "\n共 {} 个包，合计 {}（{}）",
+                rows.len(),
+                human_bytes(total as u64),
+                toolkit_install::pkg_dir(root).display()
+            );
+            Ok(())
+        }
+        PkgCmd::Import { file, tool } => {
+            let tool_id = match tool {
+                Some(k) => Some(wizard::resolve_tool(store, &k)?.id.unwrap_or(0)),
+                None => None,
+            };
+            let a = toolkit_install::store_file(store, root, &file, tool_id, None, "manual")?;
+            println!(
+                "已登记 #{} → {}（{}，sha256 {}…）",
+                a.row.id,
+                a.path.display(),
+                human_bytes(a.row.bytes.unwrap_or(0) as u64),
+                &a.row.sha256[..12]
+            );
+            if tool_id.is_none() {
+                println!("提示：没关联工具，换机还原时不会自动用上它；可用 `--tool <工具>` 重新登记。");
+            }
+            Ok(())
+        }
+        PkgCmd::Fetch { tool, url } => {
+            let t = wizard::resolve_tool(store, &tool)?;
+            let tool_id = t.id.context("工具没有 id")?;
+            let url = match url {
+                Some(u) => u,
+                None => {
+                    let srcs = store.list_sources(tool_id)?;
+                    srcs.iter()
+                        .filter_map(|s| s.reference.clone())
+                        .find(|r| r.starts_with("http"))
+                        .unwrap_or_else(|| {
+                            String::from("") // 下面统一报错
+                        })
+                }
+            };
+            if url.is_empty() {
+                anyhow::bail!(
+                    "该工具没有记录可下载的 URL。请用 `--url <链接>` 指定，或先 `toolkit pkg import <本地文件>`"
+                );
+            }
+            println!("下载 {} …", url);
+            let a = toolkit_install::fetch(store, root, tool_id, &url)?;
+            println!(
+                "已缓存 #{} {}（{}）",
+                a.row.id,
+                a.path.display(),
+                human_bytes(a.row.bytes.unwrap_or(0) as u64)
+            );
+            Ok(())
+        }
+        PkgCmd::Verify => {
+            let results = toolkit_install::verify_all(store, root)?;
+            if results.is_empty() {
+                println!("包仓是空的，无需校验。");
+                return Ok(());
+            }
+            let bad: Vec<_> = results.iter().filter(|(_, ok)| !ok).collect();
+            for (a, ok) in &results {
+                println!("  {} {}", if *ok { "✔" } else { "✘" }, a.filename);
+            }
+            println!(
+                "\n校验完成：{} 个包，{} 个有问题",
+                results.len(),
+                bad.len()
+            );
+            if !bad.is_empty() {
+                anyhow::bail!("有 {} 个包损坏或缺失（可 `pkg prune` 清理后重新缓存）", bad.len());
+            }
+            Ok(())
+        }
+        PkgCmd::Prune {
+            all,
+            unlinked,
+            dry_run,
+        } => {
+            let mode = if all {
+                toolkit_install::PruneMode::All
+            } else if unlinked {
+                toolkit_install::PruneMode::Unlinked
+            } else {
+                toolkit_install::PruneMode::Missing
+            };
+            let rep = toolkit_install::artifact::prune(store, root, mode, dry_run)?;
+            if dry_run {
+                println!(
+                    "将删除 {} 个包，可释放 {}（未实际删除）",
+                    rep.removed,
+                    human_bytes(rep.freed_bytes.max(0) as u64)
+                );
+            } else {
+                println!(
+                    "已删除 {} 个包，释放 {}",
+                    rep.removed,
+                    human_bytes(rep.freed_bytes.max(0) as u64)
+                );
+            }
+            Ok(())
+        }
+    }
 }

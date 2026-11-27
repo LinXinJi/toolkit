@@ -24,6 +24,7 @@
 | M2b 开始菜单 .lnk / UWP 发现 | ✅ 完成 |
 | M2c 盘符漂移重定位 | ⬜ |
 | M2.5 换机还原（计划/执行/续跑/清单导入导出） | ✅ 完成 |
+| M2.6 离线包仓（U 盘换机零网络还原） | ✅ 完成 |
 | M3 文档 · M4 AI(DeepSeek) · M5 打磨 | ⬜ |
 
 ## 图形界面（Tauri 2）
@@ -91,6 +92,9 @@ cargo build --release
 ./target/release/toolkit.exe restore                        # 换机还原计划（只出计划，不执行）
 ./target/release/toolkit.exe export                         # 导出人读清单 manifest.json
 ./target/release/toolkit.exe import manifest.json           # 换机后把来源补回库
+./target/release/toolkit.exe pkg import setup.msi --tool 7z   # 把安装包缓存进包仓
+./target/release/toolkit.exe pkg list                        # 看包仓占用
+./target/release/toolkit.exe restore --offline               # 完全离线还原（U 盘换机）
 ./target/release/toolkit.exe config list                   # 看登记的配置文件
 ./target/release/toolkit.exe config snapshot <id>          # 拍快照
 ./target/release/toolkit.exe config diff <id>               # 最近快照 → 当前
