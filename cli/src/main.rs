@@ -800,7 +800,6 @@ fn sources(store: &Store, key: &str) -> Result<()> {
 // ── M2.5：换机还原 ────────────────────────────────────────────────────────
 
 #[allow(clippy::too_many_arguments)]
-#[allow(clippy::too_many_arguments)]
 fn restore(
     store: &Store,
     only: Option<String>,
