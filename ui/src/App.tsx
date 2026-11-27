@@ -106,6 +106,8 @@ export default function App() {
   const [clock, setClock] = useState(Date.now());
   const [scanPath, setScanPath] = useState("");
   const [reloadKey, setReloadKey] = useState(0);
+  /** 事件通道是否可用：null=未知 true=正常 false=被拒（缺 capabilities 会 false） */
+  const [eventsReady, setEventsReady] = useState<boolean | null>(null);
 
   const searchRef = useRef<HTMLInputElement>(null);
   const listRef = useRef<HTMLDivElement>(null);
@@ -124,7 +126,9 @@ export default function App() {
 
   // 进度事件：后台扫描/发现通过它推进度
   useEffect(() => {
+    let cancelled = false;
     const un = listen<Progress>(PROGRESS_EVENT, (ev) => {
+      setEventsReady(true);
       const p = ev.payload;
       setStages((prev) => {
         const next = prev.filter((s) => s.stage !== p.stage);
@@ -147,8 +151,16 @@ export default function App() {
         setReloadKey((k) => k + 1);
       }
     });
+    // listen 失败（多半是缺 capabilities 权限）必须让用户看见，
+    // 否则表现就是"一直卡在进行中"，极难排查
+    void un.catch((e) => {
+      if (cancelled) return;
+      setEventsReady(false);
+      setNotice(`事件通道不可用：${String(e)}（检查 src-tauri/capabilities 是否授予 core:default）`);
+    });
     return () => {
-      void un.then((f) => f());
+      cancelled = true;
+      void un.then((f) => f()).catch(() => {});
     };
   }, [refreshEnv]);
 
@@ -633,6 +645,11 @@ export default function App() {
               模式 {env.mode}（{env.reason}）
             </span>
             <span>图标 {env.icons}</span>
+            {eventsReady !== null && (
+              <span className={eventsReady ? "" : "err"}>
+                事件通道 {eventsReady ? "✓" : "✗"}
+              </span>
+            )}
             {env.warnings.length > 0 && <span className="err">告警 {env.warnings.length}</span>}
           </>
         )}

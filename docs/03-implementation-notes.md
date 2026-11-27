@@ -494,3 +494,28 @@ optional dependency，构建正常 876ms），但换别的依赖时可能要在
 改成"内部函数 + 把回调作为参数传入"，语义更清楚也不会再冲突。
 
 **测试补充**：`clean_scan_path()` 4 个用例（引号、尾部反斜杠、盘符根、`%VAR%`）。
+
+### 「后台任务超过 120 秒没有任何进展」——缺 capabilities 权限
+
+这条提示是 120 秒兜底超时打出来的。查下来根因不在扫描，而在**事件通道根本没通**：
+
+```
+src-tauri/gen/schemas/capabilities.json  →  {}
+```
+
+Tauri 2 里前端调用 `event.listen()` 属于 **core API，需要 ACL 授权**；
+项目从头到尾没建 `src-tauri/capabilities/` 目录，等于一个权限都没授予。
+`listen()` 返回的 promise 被拒，而代码里没接 `.catch` —— 于是**静默失败**：
+后端照常 `emit`，前端一个事件都没收到，界面自然永远停在"进行中"。
+
+对比为什么 `invoke` 却能work：自定义命令（`generate_handler!` 注册的）
+默认放行，只有 core/plugin API 受 ACL 管。所以"搜索能用、进度不动"这个组合是自洽的。
+
+**修法**：
+1. 新建 `src-tauri/capabilities/default.json`，授予 `core:default`
+   （其中包含 `core:event:default` → allow-listen/unlisten/emit/emit-to）
+2. 前端把 `listen()` 的失败**显式暴露**：拒了就弹提示并写明"检查 capabilities"，
+   状态栏再加一个「事件通道 ✓/✗」指示器
+
+**教训**：Tauri 2 的权限拒绝是"静默"的，`.catch` 是必须的工程习惯，
+否则表现就是"功能看起来挂了但没有任何报错"。
