@@ -207,9 +207,35 @@ pub fn set_setting(conn: &Connection, key: &str, value: &str) -> Result<()> {
 }
 
 pub fn record_launch(conn: &Connection, tool_id: i64, ts: i64) -> Result<()> {
+    record_launch_full(conn, tool_id, ts, None, None, None, None, None, "ok")
+}
+
+/// 完整启动记录。`use_score` 以"启动次数 + 最近时间"重算。
+#[allow(clippy::too_many_arguments)]
+pub fn record_launch_full(
+    conn: &Connection,
+    tool_id: i64,
+    ts: i64,
+    args: Option<&str>,
+    cwd: Option<&str>,
+    pid: Option<u32>,
+    exit_code: Option<i32>,
+    duration_ms: Option<i64>,
+    result: &str,
+) -> Result<()> {
     conn.execute(
-        "INSERT INTO launches(tool_id, ts, result) VALUES(?1,?2,'ok')",
-        params![tool_id, ts],
+        "INSERT INTO launches(tool_id, ts, args, cwd, pid, exit_code, duration_ms, result)
+         VALUES(?1,?2,?3,?4,?5,?6,?7,?8)",
+        params![
+            tool_id,
+            ts,
+            args,
+            cwd,
+            pid.map(|p| p as i64),
+            exit_code.map(|c| c as i64),
+            duration_ms,
+            result
+        ],
     )?;
     let (n, last): (i64, Option<i64>) = conn.query_row(
         "SELECT count(*), max(ts) FROM launches WHERE tool_id=?1",
@@ -493,6 +519,84 @@ pub fn set_review_state(
         n += stmt.execute(params![id, state.as_str(), ts, note])?;
     }
     Ok(n)
+}
+
+// ── 安装来源溯源（docs/02）────────────────────────────────────────────────
+
+/// 一条安装来源。`tier` 见 docs/02 §2.1：A 包管理器 / B 官方 URL / C 便携包 / D msi·商店 / E 人工
+#[derive(Debug, Clone, PartialEq)]
+pub struct SourceRow {
+    pub tool_id: i64,
+    pub channel: String,
+    pub reference: Option<String>,
+    pub version_pin: Option<String>,
+    pub arch: Option<String>,
+    pub silent_args: Option<String>,
+    pub uninstall_ref: Option<String>,
+    pub tier: String,
+    pub confidence: f64,
+    pub verified: bool,
+    pub note: Option<String>,
+}
+
+pub fn insert_source(conn: &Connection, s: &SourceRow) -> Result<()> {
+    conn.prepare_cached(
+        "INSERT INTO install_sources(tool_id, channel, ref, version_pin, arch, silent_args,
+            uninstall_ref, tier, confidence, verified, note, updated_at)
+         VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12)
+         ON CONFLICT(tool_id, channel, ifnull(ref,'')) DO UPDATE SET
+            version_pin=coalesce(excluded.version_pin, version_pin),
+            arch=coalesce(excluded.arch, arch),
+            silent_args=coalesce(excluded.silent_args, silent_args),
+            uninstall_ref=coalesce(excluded.uninstall_ref, uninstall_ref),
+            tier=excluded.tier,
+            confidence=max(confidence, excluded.confidence),
+            note=coalesce(excluded.note, note),
+            updated_at=excluded.updated_at",
+    )?
+    .execute(params![
+        s.tool_id,
+        s.channel,
+        s.reference,
+        s.version_pin,
+        s.arch,
+        s.silent_args,
+        s.uninstall_ref,
+        s.tier,
+        s.confidence,
+        s.verified as i64,
+        s.note,
+        toolkit_platform::now_ms(),
+    ])?;
+    Ok(())
+}
+
+pub fn list_sources(conn: &Connection, tool_id: i64) -> Result<Vec<SourceRow>> {
+    let mut stmt = conn.prepare(
+        "SELECT tool_id, channel, ref, version_pin, arch, silent_args, uninstall_ref,
+                tier, confidence, verified, note
+         FROM install_sources WHERE tool_id=?1 ORDER BY confidence DESC, channel",
+    )?;
+    let rows = stmt.query_map(params![tool_id], |r| {
+        Ok(SourceRow {
+            tool_id: r.get(0)?,
+            channel: r.get(1)?,
+            reference: r.get(2)?,
+            version_pin: r.get(3)?,
+            arch: r.get(4)?,
+            silent_args: r.get(5)?,
+            uninstall_ref: r.get(6)?,
+            tier: r.get(7)?,
+            confidence: r.get(8)?,
+            verified: r.get::<_, i64>(9)? != 0,
+            note: r.get(10)?,
+        })
+    })?;
+    let mut out = Vec::new();
+    for r in rows {
+        out.push(r?);
+    }
+    Ok(out)
 }
 
 // ── 配置文件（docs/04 §5）────────────────────────────────────────────────

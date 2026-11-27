@@ -525,9 +525,20 @@ pub fn review(store: &Store, source: Option<&str>, accept_all: bool) -> Result<(
     }
 
     if accept_all {
-        let ids: Vec<i64> = pending.iter().filter_map(|t| t.id).collect();
-        let n = store.set_review(ids, ReviewState::Confirmed, Some("批量确认".into()))?;
-        println!("已确认 {n} 条。");
+        // 分批取完：list_pending 一次最多 500 条，草稿上千时必须循环
+        let mut total = 0usize;
+        loop {
+            let mut batch = store.list_pending(500)?;
+            if let Some(f) = source {
+                batch.retain(|t| t.source.as_deref().unwrap_or("").contains(f));
+            }
+            let ids: Vec<i64> = batch.iter().filter_map(|t| t.id).collect();
+            if ids.is_empty() {
+                break;
+            }
+            total += store.set_review(ids, ReviewState::Confirmed, Some("批量确认".into()))?;
+        }
+        println!("已确认 {total} 条。");
         return Ok(());
     }
 

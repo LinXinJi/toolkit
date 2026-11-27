@@ -74,6 +74,40 @@ enum Cmd {
         #[command(subcommand)]
         action: configcmd::ConfigAction,
     },
+    /// 自动发现已装软件（注册表 / App Paths / PATH），结果进待确认队列
+    Discover {
+        /// 只扫卸载信息表
+        #[arg(long)]
+        registry: bool,
+        /// 只扫 App Paths
+        #[arg(long)]
+        app_paths: bool,
+        /// 只扫 %PATH% 目录
+        #[arg(long)]
+        path: bool,
+        /// 只统计不写库
+        #[arg(long)]
+        dry_run: bool,
+    },
+    /// 启动一个工具（--dry-run 可先看命令行）
+    Launch {
+        /// 工具 id 或名字
+        tool: String,
+        /// 附加参数（放在 -- 之后）
+        #[arg(trailing_var_arg = true)]
+        args: Vec<String>,
+        /// 等它结束并收取输出（适合 CLI 工具）
+        #[arg(long)]
+        capture: bool,
+        /// 只打印将要执行的命令行，不真的执行
+        #[arg(long)]
+        dry_run: bool,
+    },
+    /// 查看某工具记录到的安装来源（换机还原要用它）
+    Sources {
+        /// 工具 id 或名字
+        tool: String,
+    },
     /// 列出工具（按常用度排序）
     List {
         #[arg(short, long, default_value_t = 30)]
@@ -148,6 +182,19 @@ fn main() -> Result<()> {
         }
         Cmd::Review { source, accept_all } => wizard::review(&store, source.as_deref(), accept_all),
         Cmd::Config { action } => configcmd::run(&store, action),
+        Cmd::Discover {
+            registry,
+            app_paths,
+            path,
+            dry_run,
+        } => discover(&store, registry, app_paths, path, dry_run),
+        Cmd::Launch {
+            tool,
+            args,
+            capture,
+            dry_run,
+        } => launch(&store, &tool, args, capture, dry_run),
+        Cmd::Sources { tool } => sources(&store, &tool),
         Cmd::List { limit } => {
             let q = SearchQuery {
                 limit,
@@ -507,4 +554,142 @@ fn human_bytes(n: u64) -> String {
     } else {
         format!("{v:.1} {}", U[i])
     }
+}
+
+
+// ── M2：自动发现 / 启动 / 来源查看 ────────────────────────────────────────
+
+fn discover(
+    store: &Store,
+    registry: bool,
+    app_paths: bool,
+    path: bool,
+    dry_run: bool,
+) -> Result<()> {
+    let all = !registry && !app_paths && !path;
+    let mut total_tools = 0u64;
+    // 用"待确认条数的增量"来报新增，才是用户能核对的口径
+    let pending_before = if dry_run {
+        0
+    } else {
+        store.count_review(toolkit_core::ReviewState::Pending)?
+    };
+
+    if all || registry {
+        println!("扫描卸载信息表（HKLM/HKCU + WOW6432Node）…");
+        let st = toolkit_discover::registry::scan_uninstall(store, dry_run, |_| {})?;
+        println!(
+            "  条目 {} → 工具 {}（跳过 {}，无可用路径 {}）→ 来源 {}，{} ms",
+            st.entries, st.tools, st.skipped, st.no_path, st.sources, st.elapsed_ms
+        );
+        total_tools += st.tools;
+    }
+    if all || app_paths {
+        println!("扫描 App Paths…");
+        let st = toolkit_discover::registry::scan_app_paths(store, dry_run, |_| {})?;
+        println!("  条目 {} → 工具 {}，{} ms", st.entries, st.tools, st.elapsed_ms);
+        total_tools += st.tools;
+    }
+    if all || path {
+        println!("扫描 %PATH% 目录…");
+        let opts = toolkit_discover::ScanOptions {
+            dry_run,
+            ..Default::default()
+        };
+        let st = toolkit_discover::scan_path_env(store, &opts, dry_run, |_| {})?;
+        println!(
+            "  文件 {} → 工具 {}（跳缓存 {}），{} ms",
+            st.seen, st.tools_found, st.skipped_cached, st.elapsed_ms
+        );
+        total_tools += st.tools_found;
+    }
+
+    if dry_run {
+        println!("\n(dry-run：未写入数据库)");
+        return Ok(());
+    }
+    let pending = store.count_review(toolkit_core::ReviewState::Pending)?;
+    let confirmed = store.count_review(toolkit_core::ReviewState::Confirmed)?;
+    let added = (pending - pending_before).max(0);
+    let merged = total_tools as i64 - added;
+    print!("\n本次新增草稿 {added} 条");
+    if merged > 0 {
+        print!("（发现 {total_tools} 项，其中 {merged} 项因路径重复已合并到已有记录）");
+    }
+    println!();
+    println!("库内：已确认 {confirmed} 条 / 待确认 {pending} 条");
+    if pending > 0 {
+        println!("用 `toolkit review` 逐条确认，或用 `toolkit review --accept-all --source registry`。");
+    }
+    Ok(())
+}
+
+fn launch(store: &Store, key: &str, args: Vec<String>, capture: bool, dry_run: bool) -> Result<()> {
+    let tool = wizard::resolve_tool(store, key)?;
+    let line = toolkit_launch::preview(&tool.launch_spec, &args);
+
+    println!("工具   {}（#{}）", tool.name, tool.id.unwrap_or(0));
+    println!("命令行 {line}");
+    if let Some(cwd) = &tool.launch_spec.cwd {
+        println!("工作目录 {cwd}");
+    }
+    if dry_run {
+        println!("\n(--dry-run：未执行)");
+        return Ok(());
+    }
+
+    let out = toolkit_launch::run(Some(store), &tool, &args, capture)?;
+    if out.captured {
+        if !out.stdout.is_empty() {
+            print!("{}", out.stdout);
+        }
+        if !out.stderr.is_empty() {
+            eprint!("{}", out.stderr);
+        }
+        println!(
+            "\n退出码 {:?}，耗时 {} ms",
+            out.exit_code,
+            out.duration_ms.unwrap_or(0)
+        );
+        if out.exit_code.unwrap_or(0) != 0 {
+            std::process::exit(out.exit_code.unwrap_or(1));
+        }
+    } else if let Some(pid) = out.pid {
+        println!("\n已启动，pid={pid}");
+    }
+    Ok(())
+}
+
+fn sources(store: &Store, key: &str) -> Result<()> {
+    let tool = wizard::resolve_tool(store, key)?;
+    let id = tool.id.unwrap_or(0);
+    let list = store.list_sources(id)?;
+    println!("{}（#{}）", tool.name, id);
+    if list.is_empty() {
+        println!("  没有记录到安装来源。");
+        println!("  提示：`toolkit discover` 会从注册表顺手补上；手工添加的工具没有来源。");
+        return Ok(());
+    }
+    // 中文双宽：表头列宽要比数据列少「汉字数」
+    println!(
+        "  {:<8} {:<4} {:<6} 来源引用",
+        "渠道", "等级", "置信度"
+    );
+    for s in list {
+        println!(
+            "  {:<10} {:<6} {:<8.2} {}",
+            s.channel,
+            s.tier,
+            s.confidence,
+            s.reference.clone().unwrap_or_else(|| "-".into())
+        );
+        if let Some(u) = &s.uninstall_ref {
+            println!("             卸载: {u}");
+        }
+        if let Some(n) = &s.note {
+            println!("             说明: {n}");
+        }
+    }
+    println!("\n等级说明：A 包管理器可复现 / B 官方 URL / C 便携包 / D msi·商店 / E 仅人工");
+    Ok(())
 }

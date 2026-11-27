@@ -34,6 +34,9 @@
 | 向导式手工添加一个工具（7 步逐步确认） | `add` |
 | 审核扫描/AI 产生的草稿 | `review` |
 | 中文/英文检索、按类型/标签/分类过滤 | `search` `list` |
+| 从注册表自动发现已装软件（含安装来源） | `discover` |
+| 启动工具并捕获输出 | `launch` |
+| 查看某工具的安装来源（换机还原用） | `sources` |
 | 登记配置文件、快照、diff、还原 | `config` |
 | 热备份数据库 | `backup` |
 | 看数据目录/介质/journal 决策 | `doctor` |
@@ -43,7 +46,7 @@
 - ❌ 不是软件安装器/升级器（换机还原在 M2.5，未实现）
 - ❌ 没有图形界面（Tauri GUI 在 M1.5，未实现）
 - ❌ 没有 AI（DeepSeek 接入在 M4，未实现；数据库表已预留）
-- ❌ 不会自动发现注册表/开始菜单里的软件（M2）
+- ❌ 不会解析开始菜单 `.lnk` / UWP（M2b），也不会做盘符漂移自动重定位（M2b）
 
 > 记住一条设计铁律：**扫描和 AI 都只能产出「待确认草稿」，不会直接进你的库。**
 > 详见 `docs/04-guided-add-and-configs.md`。
@@ -143,7 +146,10 @@ python -c "import sqlite3;print(sqlite3.connect(r'D:\Toolkit\data\toolkit.db').e
 # 2) 找它
 .\toolkit.exe search 7z
 
-# 3) 扫描一个目录，看看自动发现了什么（结果只是草稿）
+# 3) 自动发现已装软件（注册表，几秒，结果同样是草稿）
+.\toolkit.exe discover --registry
+
+# 3b) 扫描一个目录，看看自动发现了什么（结果只是草稿）
 .\toolkit.exe scan "C:\Program Files\7-Zip"
 
 # 4) 草稿不会出现在搜索里 —— 去审核
@@ -306,6 +312,105 @@ C:\Program Files    seen 42812  tools 718  cached 0  1802 ms
 > **扫描的两个重要行为**
 > 1. 已确认的工具**重扫不会被打回草稿**（`UPDATE` 不碰确认状态）。
 > 2. 拒绝的工具是**墓碑**：重扫同目录不会重新入队。想反悔，得先删记录（见 §8.3）。
+
+---
+
+### 工作流 D：自动发现已装软件（注册表 / App Paths / PATH）
+
+适合：新机器，想在不手动点几十次的情况下把软件收进来。
+
+```powershell
+# 先干跑，看规模（不写库）
+.\toolkit.exe discover --dry-run
+```
+```text
+扫描卸载信息表（HKLM/HKCU + WOW6432Node）…
+  条目 358 → 工具 105（跳过 211，无可用路径 42）→ 来源 0，4319 ms
+扫描 App Paths…
+  条目 31 → 工具 28，12 ms
+扫描 %PATH% 目录…
+  文件 2841 → 工具 1334（跳缓存 0），2211 ms
+
+(dry-run：未写入数据库)
+```
+
+真跑之后就进待确认队列：
+
+```powershell
+.\toolkit.exe discover
+```
+```text
+本次新增草稿 102 条（发现 105 项，其中 3 项因路径重复已合并到已有记录）
+库内：已确认 0 条 / 待确认 102 条
+用 `toolkit review` 逐条确认，或用 `toolkit review --accept-all --source registry`。
+```
+
+三个来源的选择：
+
+| 开关 | 来源 | 质量 | 建议 |
+|---|---|---|---|
+| `--registry` | 卸载信息表 | 最高（有版本/厂商/安装位置） | **首选** |
+| `--app-paths` | `App Paths` | 高（只有路径） | 补充命令行工具 |
+| `--path` | `%PATH%` 各目录 | 量最大但噪声多（System32 几百个） | 想找 CLI 时用 |
+
+> `--path` 会把 `C:\Windows\System32` 里几百个系统 exe 也扫进来（草稿）。
+> 建议配合 `review --accept-all --source "scan:C:\Windows\System32"` 快速放行，
+> 或干脆只扫你自己的开发工具目录。
+
+**查看某个工具记到了什么来源**（M2.5 换机还原就靠它）：
+
+```powershell
+.\toolkit.exe sources DBeaver
+```
+```text
+DBeaver 26.2.0 (current user)（#71）
+  渠道     等级  置信度 来源引用
+  registry E     0.20   "D:\DBeaver\Uninstall.exe" /currentuser
+             卸载: "D:\DBeaver\Uninstall.exe" /currentuser
+             说明: 仅有卸载命令，无法自动重装
+
+等级说明：A 包管理器可复现 / B 官方 URL / C 便携包 / D msi·商店 / E 仅人工
+```
+
+本机实测分档结果（102 条）：`E registry 51` / `B url 39` / `D msi 15`。
+
+---
+
+### 工作流 E：启动工具
+
+```powershell
+# 先看会执行什么（永不猜）
+.\toolkit.exe launch curl --dry-run -- --version
+```
+```text
+工具   curl（#221）
+命令行 C:\Windows\system32\curl.exe --version
+工作目录 C:\Windows\system32
+
+(--dry-run：未执行)
+```
+
+```powershell
+# 真启动 CLI 并收输出
+.\toolkit.exe launch curl --capture -- --version
+```
+```text
+curl 8.22.0 (Windows) libcurl/8.22.0 Schannel zlib ...
+Release-Date: 2026-09-03
+Protocols: dict file ftp ...
+
+退出码 Some(0)，耗时 1364 ms
+```
+
+GUI 程序不要加 `--capture`（那样会卡住等它退出）：
+
+```powershell
+.\toolkit.exe launch notepad
+# 已启动，pid=12345
+```
+
+每次启动都会写 `launches` 表（args/pid/退出码/耗时）并刷新 `use_score`，
+所以用得多的工具以后会排在 `list` 前面。
 
 ---
 
@@ -567,6 +672,51 @@ db_uuid    46a7e4606d344cc9ea21ac9b
 - **文件内容**前 4KB 含 `api_key / apikey / access_token / secret / password / authorization / begin private key` 等
 
 **快照策略**：每个配置保留最近 **20** 个；单文件 **> 8MB** 拒拍（只提示，不报错中断）。
+
+---
+
+### `discover` — 自动发现已装软件
+
+```powershell
+.\toolkit.exe discover [--registry] [--app-paths] [--path] [--dry-run]
+```
+
+不带任何开关 = 三个来源全跑。产物一律是 `pending` 草稿。
+
+| 参数 | 说明 |
+|---|---|
+| `--registry` | 卸载信息表（HKLM/HKCU + WOW6432Node），信息最全 |
+| `--app-paths` | 注册表 App Paths，补充命令行工具 |
+| `--path` | `%PATH%` 所有目录（每个只看一层） |
+| `--dry-run` | 只统计不写库 |
+
+除名称/版本/厂商外，还会顺手记 **安装来源**（`install_sources`）：
+scoop/choco 目录特征 → `A`、msi ProductCode → `D`、官网 URL → `B`、其余 → `E`。
+
+---
+
+### `launch` — 启动工具
+
+```powershell
+.\toolkit.exe launch <工具> [--capture] [--dry-run] [-- 附加参数...]
+```
+
+| 参数 | 说明 |
+|---|---|
+| `--dry-run` | 只打印命令行，不执行 |
+| `--capture` | 等它结束并收走 stdout/stderr（**只用于 CLI 工具**） |
+
+工具参数可以是 id 或名字。参数要放在 `--` 之后，避免被当作本程序自己的开关。
+
+---
+
+### `sources` — 查看安装来源
+
+```powershell
+.\toolkit.exe sources <工具>
+```
+
+显示渠道、等级（A~E）、置信度、来源引用与卸载命令。这是"换机能不能自动装回来"的依据。
 
 ---
 
@@ -851,8 +1001,9 @@ copy data\backup\<最新>.db data\toolkit.db
 | 无 GUI | 只有 CLI | M1.5（Tauri 2，工具型三栏深色界面） |
 | 无 AI | 描述/分类/配置候选全靠规则 | M4（DeepSeek，只产"建议草稿"） |
 | 无换机还原 | 换机后要重新扫描 | M2.5（表已就绪） |
-| 无启动命令 | 能索引不能启动 | M2（`launch` + LaunchSpec 全类型） |
-| 无注册表/开始菜单发现 | 只能扫目录 | M2 |
+| 不解析开始菜单 `.lnk` / UWP | 部分绿色软件/商店应用发现不了 | M2b（IShellLink + AppX） |
+| 盘符漂移不会自动重定位 | 换盘符后路径需重扫 | M2b（volume_id + rel_path 已入库） |
+| 提权启动未实现 | 需要 UAC 的工具有自己的清单 | 保持"永不自动提权" |
 | 无图标 | 列表没有图标 | M1.5 |
 | WindowsApps 读不到 | 部分 UWP 应用扫不到 | 系统权限所限，M2 用 AppX API 单独处理 |
 | 无 WebView2 则 GUI 不可用 | 便携环境可能缺 | M1.5 提供 bootstrapper + 离线版两个产物 |

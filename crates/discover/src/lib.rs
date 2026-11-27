@@ -9,6 +9,8 @@
 //! 指纹比对用"预载 HashMap + size/mtime"：5 万文件如果逐条查库，光查询就赢了。
 //! 命中的文件直接跳过，二次扫描能做到接近 0 探测开销。
 
+pub mod registry;
+
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
@@ -405,6 +407,54 @@ fn toolkit_platform_now() -> i64 {
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_millis() as i64)
         .unwrap_or(0)
+}
+
+/// 扫 `%PATH%` 里的所有目录（每个目录只看一层）。
+/// 去重按 path_key，避免同一个目录被扫多次。
+pub fn scan_path_env(
+    store: &Store,
+    opts: &ScanOptions,
+    dry_run: bool,
+    mut on_progress: impl FnMut(&ScanStats),
+) -> Result<ScanStats> {
+    let mut seen = std::collections::HashSet::new();
+    let mut dirs: Vec<PathBuf> = Vec::new();
+    for part in std::env::var("PATH").unwrap_or_default().split(';') {
+        let p = part.trim();
+        if p.is_empty() {
+            continue;
+        }
+        let pb = PathBuf::from(p);
+        if !pb.is_dir() {
+            continue;
+        }
+        if seen.insert(path_key(&pb)) {
+            dirs.push(pb);
+        }
+    }
+
+    let mut agg = ScanStats::default();
+    let started = std::time::Instant::now();
+    let mut path_opts = opts.clone();
+    path_opts.dry_run = dry_run;
+    for d in dirs {
+        match scan_path(store, &d, RootKind::PathEnv, &path_opts, &mut on_progress) {
+            Ok(s) => {
+                agg.seen += s.seen;
+                agg.ignored += s.ignored;
+                agg.skipped_cached += s.skipped_cached;
+                agg.probed += s.probed;
+                agg.tools_found += s.tools_found;
+                agg.errors += s.errors;
+            }
+            Err(e) => {
+                tracing::debug!(dir = %d.display(), error = %e, "PATH 目录扫描失败");
+                agg.errors += 1;
+            }
+        }
+    }
+    agg.elapsed_ms = started.elapsed().as_millis();
+    Ok(agg)
 }
 
 #[cfg(test)]

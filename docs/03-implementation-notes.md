@@ -147,3 +147,52 @@ config restore 1 2→ 先自动拍 pre_restore 快照(#3)，再还原；#3 可�
 `Store::count()` 是原始行数（含草稿），`stats().total` 只算 confirmed。
 第一次写测试把两者混用，导致"库里有 2 条但列表为空"的误解。
 现在 CLI 明确分成 `已确认 N / 待确认 M` 两个数显示。
+
+## M2 自动发现 + 启动器（实测）
+
+### 做的事
+* `crates/platform/src/registry.rs`：自写 advapi32 FFI（Open/Enum/Query/Close/ExpandEnv 五个函数）
+* `crates/discover/src/registry.rs`：卸载信息表 + App Paths 扫描，产物一律 `pending`
+* 顺手落 **安装来源**（`install_sources`）：scoop/choco 目录特征 → `A`、msi ProductCode → `D`、
+  官网 URL → `B`、仅卸载命令 → `E`
+* `crates/launch`：`LaunchSpec` → 真实进程，含 `--capture` 输出捕获与启动历史
+* CLI：`discover` / `launch` / `sources`
+
+### 实测数字（真实机器）
+
+| 场景 | 结果 |
+|---|---|
+| 卸载信息表条目 | 358 条 |
+| 识别为工具 | 105 次发现 → **102 条唯一草稿**（3 条路径重复已合并） |
+| 跳过 | 211（系统组件/补丁/ReleaseType） |
+| 无可用路径 | 42（只有名字没有位置，如实丢弃） |
+| 分档 | `E registry 51` / `B url 39` / `D msi 15` |
+| 元数据覆盖 | 版本 91%、厂商 99%、描述 92% |
+| 耗时 | 冷 4319 ms / 热 **267 ms** |
+| `%PATH%` 扫描 | 2841 文件 → 1334 发现 → 1326 草稿 |
+| 真实启动 | `launch curl --capture -- --version` → exit 0 / 1364 ms，`launches` 表落库，`use_score` 1.0 |
+
+> 又一次冷/热差异（4319 → 267 ms，16 倍）。和 M1 的教训一致：注册表/文件系统首次触碰
+> 都很贵，性能指标必须报两个数。
+
+### 三个实现决策
+
+1. **注册表自己写 FFI 而不引 `winreg`/`windows` crate**
+   只需要 5 个函数，自己声明不受 Windows SDK 版本漂移影响；`unsafe` 全部收在一个文件里。
+2. **`resolve_exe` 三级兜底**（这是识别率的关键）
+   `DisplayIcon`（去掉 `,0` 后缀）→ `InstallLocation` 里的主程序（与目录同名优先，**排除 uninstall/MSI 助手**）
+   → 卸载命令里抠路径。三级都拿不到就记"无可用路径"，**不硬凑**。
+3. **发现次数 ≠ 入库条数，必须在输出里交代**
+   105 次发现最终 102 条，因为同一路径在 HKLM/HKCU/WOW6432Node 出现多次。
+   第一次输出只写"发现 105 项"，用户会怀疑少了的 3 条去哪了。
+   改成用「待确认条数的增量」报新增，并显式写出"其中 3 项因路径重复已合并"。
+
+### 修掉的 bug
+
+`review --accept-all` 只处理 500 条就停了（`list_pending(500)` 的批次上限没循环）。
+实测 1326 条草稿只确认了 500 条，剩下 826 条静默留着。改为循环取批直到为空。
+
+### 还没做（M2b）
+* 开始菜单 `.lnk` 解析（IShellLink COM）与 UWP/AppX
+* 盘符漂移自动重定位（`roots.volume_id` + `tools.rel_path` 已入库，缺匹配逻辑）
+* 提权启动（刻意保留"永不自动提权"）

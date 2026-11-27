@@ -6,6 +6,7 @@
 
 pub mod media;
 pub mod portable;
+pub mod registry;
 
 use std::time::{SystemTime, UNIX_EPOCH};
 

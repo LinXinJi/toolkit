@@ -20,3 +20,4 @@ tracing-subscriber = { version = "0.3.23", features = ["env-filter", "fmt"] }
 toolkit-discover = { version = "0.1.0", path = "../crates/discover" }
 toolkit-config = { version = "0.1.0", path = "../crates/config" }
 toolkit-probe = { version = "0.1.0", path = "../crates/probe" }
+toolkit-launch = { version = "0.1.0", path = "../crates/launch" }

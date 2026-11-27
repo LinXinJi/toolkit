@@ -553,3 +553,46 @@ impl Store {
             .unwrap_or_else(|| PathBuf::from(".")))
     }
 }
+
+// ── 安装来源与启动记录（M2）──────────────────────────────────────────────
+pub use repo::SourceRow;
+
+impl Store {
+    pub fn add_source(&self, s: SourceRow) -> Result<()> {
+        self.write_wait(move |conn| repo::insert_source(conn, &s))
+    }
+
+    pub fn list_sources(&self, tool_id: i64) -> Result<Vec<SourceRow>> {
+        let conn = self.readers.get()?;
+        repo::list_sources(&conn, tool_id)
+    }
+
+    /// 记录一次启动（含 pid/退出码/耗时），并刷新 use_score
+    #[allow(clippy::too_many_arguments)]
+    pub fn record_launch_full(
+        &self,
+        tool_id: i64,
+        ts: i64,
+        args: Option<String>,
+        cwd: Option<String>,
+        pid: Option<u32>,
+        exit_code: Option<i32>,
+        duration_ms: Option<i64>,
+        result: &str,
+    ) -> Result<()> {
+        let r = result.to_string();
+        self.write_wait(move |conn| {
+            repo::record_launch_full(
+                conn,
+                tool_id,
+                ts,
+                args.as_deref(),
+                cwd.as_deref(),
+                pid,
+                exit_code,
+                duration_ms,
+                &r,
+            )
+        })
+    }
+}

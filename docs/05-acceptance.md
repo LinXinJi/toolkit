@@ -128,6 +128,27 @@ copy target\release\toolkit.exe F:\wiz\my-tool.exe    # 先造个假工具
 - [ ] 按 `a` 确认后再 `search` → 能看到了
 - [ ] 对某条按 `r` 拒绝，然后**重扫同一目录** → 它不会再回到待确认队列（墓碑生效）
 
+### 2.6 自动发现与启动（M2）
+
+```powershell
+.\target\release\toolkit.exe --data-dir F:\accept-m2 discover --dry-run
+.\target\release\toolkit.exe --data-dir F:\accept-m2 discover --registry
+.\target\release\toolkit.exe --data-dir F:\accept-m2 review --accept-all --source registry
+.\target\release\toolkit.exe --data-dir F:\accept-m2 search DBeaver
+.\target\release\toolkit.exe --data-dir F:\accept-m2 sources DBeaver
+.\target\release\toolkit.exe --data-dir F:\accept-m2 launch curl --dry-run -- --version
+.\target\release\toolkit.exe --data-dir F:\accept-m2 launch curl --capture -- --version
+```
+
+- [ ] dry-run 打印「条目 N → 工具 M（跳过/无路径）」且**不写库**
+- [ ] 真跑后提示「本次新增草稿 X 条（发现 M 项，其中 M-X 项因路径重复已合并）」
+- [ ] `search` 此时**搜不到**（草稿不可见）
+- [ ] `review --accept-all --source registry` 一次确认完（条数应等于待确认总数，不该停在 500）
+- [ ] `sources` 显示渠道/等级/置信度/卸载命令
+- [ ] `launch --dry-run` 打印完整命令行且不执行
+- [ ] `launch --capture` 真的输出内容并报「退出码 / 耗时」
+- [ ] `doctor` 的启动记录数 +1（启动历史落库）
+
 ---
 
 ## 3. 明确不在本次验收范围
@@ -139,7 +160,9 @@ copy target\release\toolkit.exe F:\wiz\my-tool.exe    # 先造个假工具
 | GUI 界面 | 未实现 | 目前只有 CLI；Tauri 壳在 M1.5 |
 | 图标提取 | 未实现 | `icon_key` 字段留着，M1.5 一起做 |
 | WindowsApps 目录 | 部分跳过 | 系统权限原因读不到，报"失败 N 个文件"属正常 |
-| 注册表 / 开始菜单自动发现 | 未实现 | M2 |
+| 开始菜单 `.lnk` / UWP 发现 | 未实现 | M2b |
+| 盘符漂移自动重定位 | 未实现 | M2b（`volume_id`/`rel_path` 已入库） |
+| 提权启动 | 刻意不做 | 保持"永不自动提权" |
 
 ---
 

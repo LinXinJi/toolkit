@@ -18,7 +18,8 @@
 | M1 索引内核（PE 解析 / 目录扫描 / 增量指纹 / 中文 FTS / DSL） | ✅ 完成 |
 | M1.6 受控导入（审核队列 / 7 步向导 / 配置管理：登记·快照·diff·还原） | ✅ 完成 |
 | M1.5 Tauri GUI（工具型三栏 UI + IPC） | ⬜ 待开始 |
-| M2 发现与启动（注册表 / 开始菜单 / AppX / 启动器） | ⬜ |
+| M2 发现与启动（注册表 / App Paths / PATH / 启动器） | ✅ 完成 |
+| M2b 开始菜单 .lnk / UWP / 盘符漂移重定位 | ⬜ |
 | M2.5 溯源与换机还原 | ⬜ |
 | M3 文档 · M4 AI(DeepSeek) · M5 打磨 | ⬜ |
 
@@ -30,7 +31,10 @@
 cargo build --release
 ./target/release/toolkit.exe doctor    # 看数据目录 / 介质判定 / journal 决策
 ./target/release/toolkit.exe add "C:\Tools\7z\7zFM.exe"   # 7 步向导，逐步确认（默认）
+./target/release/toolkit.exe discover                      # 自动发现已装软件（注册表/App Paths/PATH）
 ./target/release/toolkit.exe review                        # 审核扫描产生的草稿
+./target/release/toolkit.exe launch curl --capture -- --version   # 真正启动并捕获输出
+./target/release/toolkit.exe sources curl                   # 看记录的安装来源（换机还原用）
 ./target/release/toolkit.exe config list                   # 看登记的配置文件
 ./target/release/toolkit.exe config snapshot <id>          # 拍快照
 ./target/release/toolkit.exe config diff <id>               # 最近快照 → 当前
@@ -88,6 +92,7 @@ crates/core       领域模型 + 中文 bigram 分词 + 检索 DSL（不依赖 t
 crates/probe      PE 头解析 + VS_VERSIONINFO 读取（只读必要字节）
 crates/store      SQLite：迁移 / 单写者 actor / 读连接池 / FTS / 仓储
 crates/discover   目录扫描器 + 增量指纹（walk → probe → store 三段流水线）
+crates/launch     启动器：LaunchSpec → 真实进程（含输出捕获与启动历史）
 crates/config     配置文件管理：登记/快照/diff/还原/敏感掩码/候选探测
 cli               toolkit 命令行（main + wizard 向导/审核 + configcmd）
 ```

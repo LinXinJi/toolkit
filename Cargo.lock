@@ -733,6 +733,7 @@ dependencies = [
  "toolkit-config",
  "toolkit-core",
  "toolkit-discover",
+ "toolkit-launch",
  "toolkit-platform",
  "toolkit-probe",
  "toolkit-store",
@@ -778,6 +779,17 @@ dependencies = [
  "toolkit-store",
  "tracing",
  "walkdir",
+]
+
+[[package]]
+name = "toolkit-launch"
+version = "0.1.0"
+dependencies = [
+ "thiserror",
+ "toolkit-core",
+ "toolkit-platform",
+ "toolkit-store",
+ "tracing",
 ]
 
 [[package]]
