@@ -13,14 +13,34 @@ import {
   type ToolSummary,
 } from "./api";
 
-/** 视图与类型是两个独立维度，组合起来求交（不能互相覆盖） */
-type View = "all" | "pending" | "fav";
+/**
+ * 视图与类型是两个独立维度，组合起来求交（不能互相覆盖）。
+ *
+ * 四个视图对应三种确认状态 + 星标：
+ * · confirmed 已收录 = 你确认过的正式数据
+ * · pending   待确认 = 扫描/AI 产出、尚未点头的草稿
+ * · rejected  已丢弃 = 你明确拒绝的（墓碑，保留是为了重扫不再冒出来）
+ * · fav       星标   = 已收录里加了星的
+ */
+type View = "confirmed" | "pending" | "rejected" | "fav";
+
+const VIEW_LABEL: Record<View, string> = {
+  confirmed: "已收录",
+  pending: "待确认",
+  rejected: "已丢弃",
+  fav: "星标",
+};
 
 /** 组装后端查询串：视图 → review:/fav:，类型 → kind: */
 function buildQuery(text: string, view: View, kindFilter: Kind | null): string {
   const parts = [text.trim()];
-  if (view === "pending") parts.push("review:pending");
-  if (view === "fav") parts.push("fav:1");
+  if (view === "fav") {
+    parts.push("fav:1");
+  } else {
+    // 必须显式写 review:——SearchQuery 默认只查 confirmed，
+    // "全部"这种含糊说法正是之前让人误解的根源
+    parts.push(`review:${view}`);
+  }
   if (kindFilter) parts.push(`kind:${kindFilter}`);
   return parts.filter(Boolean).join(" ");
 }
@@ -87,7 +107,7 @@ function RowIcon({ id, kind }: { id: number; kind: Kind }) {
 export default function App() {
   const [env, setEnv] = useState<EnvInfo | null>(null);
   const [query, setQuery] = useState("");
-  const [view, setView] = useState<View>("all");
+  const [view, setView] = useState<View>("confirmed");
   const [kindFilter, setKindFilter] = useState<Kind | null>(null);
   /** 类型计数只在"未按类型筛选"时更新，避免点了类型后计数塌缩成一项 */
   const [kindCounts, setKindCounts] = useState<{ k: Kind; n: number }[]>([]);
@@ -257,11 +277,17 @@ export default function App() {
   );
 
   const doReview = useCallback(
-    async (action: "accept" | "reject") => {
+    async (action: "accept" | "reject" | "pending") => {
       if (!detail?.id) return;
       try {
         await api.review([detail.id], action);
-        setNotice(action === "accept" ? "已确认，进入正式库" : "已拒绝（墓碑，不会再冒出来）");
+        setNotice(
+          action === "accept"
+            ? "已收录，进入正式库"
+            : action === "reject"
+              ? "已丢弃（墓碑：重扫不会再冒出来，随时可恢复）"
+              : "已恢复到待确认队列",
+        );
         setReloadKey((k) => k + 1);
         setSelected(null);
         void refreshEnv();
@@ -482,22 +508,35 @@ export default function App() {
       <div className="main">
         <div className="facets">
           <div className="facet-title">视图</div>
-          {([
-            ["all", "全部"],
-            ["pending", "待确认"],
-            ["fav", "星标"],
-          ] as [View, string][]).map(([v, label]) => (
-            <div
-              key={v}
-              className={`facet ${view === v ? "active" : ""}`}
-              onClick={() => setView(v)}
-            >
-              <span>{label}</span>
-              <span className="n">
-                {v === "pending" ? (env?.counts.pending ?? "") : v === "all" && !kindFilter ? hits.length : ""}
-              </span>
-            </div>
-          ))}
+          {(["confirmed", "pending", "rejected", "fav"] as View[]).map((v) => {
+            const count =
+              v === "confirmed"
+                ? env?.counts.confirmed
+                : v === "pending"
+                  ? env?.counts.pending
+                  : v === "rejected"
+                    ? env?.counts.rejected
+                    : undefined;
+            return (
+              <div
+                key={v}
+                className={`facet ${view === v ? "active" : ""}`}
+                onClick={() => setView(v)}
+                title={
+                  v === "confirmed"
+                    ? "你确认过的正式数据"
+                    : v === "pending"
+                      ? "扫描/AI 产生、尚未确认的草稿"
+                      : v === "rejected"
+                        ? "你明确拒绝的（保留为墓碑，重扫不会再冒出来）"
+                        : "已收录里加了星的"
+                }
+              >
+                <span>{VIEW_LABEL[v]}</span>
+                <span className="n">{count ?? ""}</span>
+              </div>
+            );
+          })}
 
           <div className="facet-title">
             按类型
@@ -530,9 +569,21 @@ export default function App() {
             <div className="empty">
               {kindFilter ? (
                 <>
-                  当前视图里没有「{KIND_LABEL[kindFilter]}」类型的条目。
+                  「{VIEW_LABEL[view]}」里没有「{KIND_LABEL[kindFilter]}」类型的条目。
                   <br />
                   点左栏「清除」去掉类型筛选，或换个视图。
+                </>
+              ) : view === "rejected" ? (
+                <>
+                  还没有丢弃任何条目。
+                  <br />
+                  在「待确认」里点「丢弃」的会出现在这里（墓碑：重扫不会再冒出来，可恢复）。
+                </>
+              ) : view === "pending" ? (
+                <>
+                  没有待确认的草稿。
+                  <br />
+                  点「发现已装软件」或扫描一个目录，产出会先落到这里。
                 </>
               ) : (
                 <>
@@ -634,8 +685,11 @@ export default function App() {
                 {detail.review_state === "pending" && (
                   <>
                     <button onClick={() => void doReview("accept")}>确认入库</button>
-                    <button onClick={() => void doReview("reject")}>拒绝</button>
+                    <button onClick={() => void doReview("reject")}>丢弃</button>
                   </>
+                )}
+                {detail.review_state === "rejected" && (
+                  <button onClick={() => void doReview("pending")}>恢复为待确认</button>
                 )}
               </div>
               <div className="hint">

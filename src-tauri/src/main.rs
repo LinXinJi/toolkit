@@ -95,6 +95,7 @@ fn emit_progress_added(
 struct Counts {
     confirmed: i64,
     pending: i64,
+    rejected: i64,
     launches: i64,
 }
 
@@ -135,6 +136,7 @@ fn env_info(app: State<App>) -> R<EnvInfo> {
         counts: Counts {
             confirmed: stats.total,
             pending: stats.pending,
+            rejected: app.store.count_review(ReviewState::Rejected).unwrap_or(0),
             launches: stats.launches,
         },
         icons,
@@ -221,6 +223,8 @@ fn review(app: State<App>, ids: Vec<i64>, action: String) -> R<usize> {
     let state = match action.as_str() {
         "accept" => ReviewState::Confirmed,
         "reject" => ReviewState::Rejected,
+        // 从墓碑捞回待确认队列（rejected 是保留记录，随时可反悔）
+        "pending" => ReviewState::Pending,
         other => return Err(format!("未知审核动作: {other}")),
     };
     app.store
@@ -311,7 +315,15 @@ fn run_discover(
         emit_progress(handle, "registry", "扫描卸载信息表…", 1, 1, true, &msg);
     }
     if start_menu {
-        emit_progress(handle, "start_menu", "解析开始菜单快捷方式…", 0, 0, false, "");
+        emit_progress(
+            handle,
+            "start_menu",
+            "解析开始菜单快捷方式…",
+            0,
+            0,
+            false,
+            "",
+        );
         let msg = match toolkit_discover::start_menu::scan_start_menu(store, false, |_| {}) {
             Ok(st) => format!(
                 "快捷方式：{} 个 → 解析出目标 {} / 降级启动 {}",
@@ -319,10 +331,26 @@ fn run_discover(
             ),
             Err(e) => format!("开始菜单扫描失败：{e}"),
         };
-        emit_progress(handle, "start_menu", "解析开始菜单快捷方式…", 1, 1, true, &msg);
+        emit_progress(
+            handle,
+            "start_menu",
+            "解析开始菜单快捷方式…",
+            1,
+            1,
+            true,
+            &msg,
+        );
     }
     if apps {
-        emit_progress(handle, "apps", "读取开始菜单 App 列表（含 UWP）…", 0, 0, false, "");
+        emit_progress(
+            handle,
+            "apps",
+            "读取开始菜单 App 列表（含 UWP）…",
+            0,
+            0,
+            false,
+            "",
+        );
         let msg = match toolkit_discover::appx::scan_start_apps(store, false, |_| {}) {
             Ok(st) => {
                 if st.available {
@@ -336,7 +364,15 @@ fn run_discover(
             }
             Err(e) => format!("App 列表读取失败：{e}"),
         };
-        emit_progress(handle, "apps", "读取开始菜单 App 列表（含 UWP）…", 1, 1, true, &msg);
+        emit_progress(
+            handle,
+            "apps",
+            "读取开始菜单 App 列表（含 UWP）…",
+            1,
+            1,
+            true,
+            &msg,
+        );
     }
     if path_env {
         emit_progress(handle, "path_env", "扫描 %PATH% 目录…", 0, 0, false, "");
@@ -424,7 +460,10 @@ fn clean_scan_path(raw: &str) -> PathBuf {
 fn start_scan(handle: AppHandle, app: State<App>, path: String, force: bool) -> R<()> {
     let root = clean_scan_path(&path);
     if !root.is_dir() {
-        return Err(format!("不是目录：{}（可粘贴资源管理器地址栏里的路径）", root.display()));
+        return Err(format!(
+            "不是目录：{}（可粘贴资源管理器地址栏里的路径）",
+            root.display()
+        ));
     }
 
     let store = app.store.clone();
@@ -450,20 +489,26 @@ fn start_scan(handle: AppHandle, app: State<App>, path: String, force: bool) -> 
         // 用 catch_unwind 兜住 panic：否则线程挂了就永远不发 done 事件，
         // 前端会一直停在"正在扫描"，两个按钮全灰（实测踩过）
         let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-            toolkit_discover::scan_path(&store, &root, toolkit_discover::RootKind::Dir, &opts, |s| {
-                emit_progress(
-                    &handle,
-                    "dir",
-                    &format!("扫描 {display}…"),
-                    s.seen,
-                    s.probed,
-                    false,
-                    &format!(
-                        "已看 {} 个文件 · 探测 {} · 命中工具 {} · 跳缓存 {}",
-                        s.seen, s.probed, s.tools_found, s.skipped_cached
-                    ),
-                );
-            })
+            toolkit_discover::scan_path(
+                &store,
+                &root,
+                toolkit_discover::RootKind::Dir,
+                &opts,
+                |s| {
+                    emit_progress(
+                        &handle,
+                        "dir",
+                        &format!("扫描 {display}…"),
+                        s.seen,
+                        s.probed,
+                        false,
+                        &format!(
+                            "已看 {} 个文件 · 探测 {} · 命中工具 {} · 跳缓存 {}",
+                            s.seen, s.probed, s.tools_found, s.skipped_cached
+                        ),
+                    );
+                },
+            )
         }));
 
         let cancelled = cancel.load(std::sync::atomic::Ordering::Relaxed);
@@ -492,8 +537,25 @@ fn start_scan(handle: AppHandle, app: State<App>, path: String, force: bool) -> 
         };
         let after = store.count_review(ReviewState::Pending).unwrap_or(before);
         let added = (after - before).max(0) as u64;
-        emit_progress(&handle, "dir", &format!("扫描 {display}…"), 1, 1, true, &msg);
-        emit_progress_added(&handle, "done", "扫描结束", added, after.max(0) as u64, true, &msg, added);
+        emit_progress(
+            &handle,
+            "dir",
+            &format!("扫描 {display}…"),
+            1,
+            1,
+            true,
+            &msg,
+        );
+        emit_progress_added(
+            &handle,
+            "done",
+            "扫描结束",
+            added,
+            after.max(0) as u64,
+            true,
+            &msg,
+            added,
+        );
     });
     Ok(())
 }
@@ -577,10 +639,7 @@ mod tests {
             clean_scan_path(r"C:\Program Files\\"),
             PathBuf::from(r"C:\Program Files")
         );
-        assert_eq!(
-            clean_scan_path("  D:/Tools/  "),
-            PathBuf::from("D:/Tools")
-        );
+        assert_eq!(clean_scan_path("  D:/Tools/  "), PathBuf::from("D:/Tools"));
     }
 
     #[test]

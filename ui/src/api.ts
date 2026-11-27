@@ -20,6 +20,8 @@ export interface ToolSummary {
 export interface Counts {
   confirmed: number;
   pending: number;
+  /** 已丢弃（墓碑）计数 */
+  rejected: number;
   launches: number;
 }
 
@@ -110,7 +112,7 @@ export const api = {
     invoke<ToolSummary[]>("search", { q, limit, offset }),
   pending: (limit = 200) => invoke<ToolSummary[]>("pending", { limit }),
   detail: (id: number) => invoke<Tool | null>("tool_detail", { id }),
-  review: (ids: number[], action: "accept" | "reject") =>
+  review: (ids: number[], action: "accept" | "reject" | "pending") =>
     invoke<number>("review", { ids, action }),
   launch: (id: number, dryRun: boolean) =>
     invoke<LaunchReport>("launch_tool", { id, dryRun }),
