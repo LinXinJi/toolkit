@@ -182,7 +182,11 @@ fn commit(conn: &mut Connection, pending: &mut Vec<WriteCmd>, errors: &Arc<Mutex
         tracing::error!(error = %e, "提交失败");
         record(errors, format!("提交失败: {e}"));
     } else {
-        tracing::debug!(cmds = n, ms = started.elapsed().as_millis() as u64, "批量提交完成");
+        tracing::debug!(
+            cmds = n,
+            ms = started.elapsed().as_millis() as u64,
+            "批量提交完成"
+        );
     }
 }
 

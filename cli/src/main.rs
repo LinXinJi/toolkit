@@ -226,7 +226,10 @@ fn print_list(hits: &[toolkit_core::model::ToolSummary]) {
         println!("(无结果)");
         return;
     }
-    println!("{:>5}  {:<8} {:<10} {:<28} {}", "ID", "类型", "版本", "名称", "路径");
+    println!(
+        "{:>5}  {:<8} {:<10} {:<28} {}",
+        "ID", "类型", "版本", "名称", "路径"
+    );
     for h in hits {
         println!(
             "{:>5}  {:<8} {:<10} {:<28} {}",
@@ -271,9 +274,18 @@ fn demo(store: &Store, count: usize) -> Result<()> {
         let mut t = Tool::from_path(std::path::Path::new(&path), now)?;
         t.name = name.clone();
         t.desc_short = Some(format!("{desc}（示例 #{i}）"));
-        t.desc_long = Some(format!("这是 {name} 的示例长描述，用于验证 FTS 检索与列表渲染。"));
+        t.desc_long = Some(format!(
+            "这是 {name} 的示例长描述，用于验证 FTS 检索与列表渲染。"
+        ));
         t.version = Some(format!("{}.{}.{}", i % 5 + 1, i % 20, i % 50));
-        t.vendor = Some(if i % 2 == 0 { "示例软件" } else { "Demo Inc." }.to_string());
+        t.vendor = Some(
+            if i % 2 == 0 {
+                "示例软件"
+            } else {
+                "Demo Inc."
+            }
+            .to_string(),
+        );
         t.use_score = (i % 100) as f64 / 100.0;
         t.launch_count = (i % 30) as i64;
         tools.push(t);
@@ -287,8 +299,14 @@ fn demo(store: &Store, count: usize) -> Result<()> {
     }
     let ms = t0.elapsed().as_millis();
     let total = store.count()?;
-    println!("写入 {written} 条 → 库内共 {total} 条，耗时 {ms} ms（{:.0} 条/秒）",
-        if ms > 0 { written as f64 * 1000.0 / ms as f64 } else { 0.0 });
+    println!(
+        "写入 {written} 条 → 库内共 {total} 条，耗时 {ms} ms（{:.0} 条/秒）",
+        if ms > 0 {
+            written as f64 * 1000.0 / ms as f64
+        } else {
+            0.0
+        }
+    );
 
     for q in ["解压", "串口调试", "git", "数据库管理器00001"] {
         let t1 = std::time::Instant::now();

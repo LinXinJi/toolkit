@@ -142,7 +142,11 @@ fn fts_sync(conn: &Connection, id: i64, t: &Tool) -> Result<()> {
     conn.execute("DELETE FROM tools_fts WHERE rowid=?1", params![id])?;
 
     let name_tokens = index_tokens(&t.name);
-    let desc_short = t.desc_short.as_deref().map(index_tokens).unwrap_or_default();
+    let desc_short = t
+        .desc_short
+        .as_deref()
+        .map(index_tokens)
+        .unwrap_or_default();
     let desc_long = t.desc_long.as_deref().map(index_tokens).unwrap_or_default();
     let vendor = t.vendor.as_deref().map(index_tokens).unwrap_or_default();
 
@@ -150,15 +154,20 @@ fn fts_sync(conn: &Connection, id: i64, t: &Tool) -> Result<()> {
         "INSERT INTO tools_fts(rowid, name, name_tokens, desc_short, desc_long, vendor, tags)
          VALUES (?1,?2,?3,?4,?5,?6,'')",
     )?
-    .execute(params![id, t.name, name_tokens, desc_short, desc_long, vendor])?;
+    .execute(params![
+        id,
+        t.name,
+        name_tokens,
+        desc_short,
+        desc_long,
+        vendor
+    ])?;
     Ok(())
 }
 
 pub fn get_tool(conn: &Connection, id: i64) -> Result<Option<Tool>> {
     let sql = format!("SELECT {TOOL_COLS} FROM tools t WHERE t.id=?1");
-    let r = conn
-        .query_row(&sql, params![id], map_tool)
-        .optional()?;
+    let r = conn.query_row(&sql, params![id], map_tool).optional()?;
     Ok(r)
 }
 
@@ -173,9 +182,11 @@ pub fn count(conn: &Connection) -> Result<i64> {
 
 pub fn get_setting(conn: &Connection, key: &str) -> Result<Option<String>> {
     Ok(conn
-        .query_row("SELECT value FROM settings WHERE key=?1", params![key], |r| {
-            r.get(0)
-        })
+        .query_row(
+            "SELECT value FROM settings WHERE key=?1",
+            params![key],
+            |r| r.get(0),
+        )
         .optional()?)
 }
 
@@ -209,15 +220,15 @@ pub fn record_launch(conn: &Connection, tool_id: i64, ts: i64) -> Result<()> {
 pub fn stats(conn: &Connection) -> Result<Stats> {
     let mut s = Stats::default();
     s.total = count(conn)?;
-    s.favorites = conn.query_row("SELECT count(*) FROM tools WHERE favorite=1", [], |r| r.get(0))?;
+    s.favorites = conn.query_row("SELECT count(*) FROM tools WHERE favorite=1", [], |r| {
+        r.get(0)
+    })?;
     s.missing = conn.query_row("SELECT count(*) FROM tools WHERE status<>'ok'", [], |r| {
         r.get(0)
     })?;
     s.launches = conn.query_row("SELECT count(*) FROM launches", [], |r| r.get(0))?;
     let mut stmt = conn.prepare("SELECT kind, count(*) FROM tools GROUP BY kind")?;
-    let rows = stmt.query_map([], |r| {
-        Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?))
-    })?;
+    let rows = stmt.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?)))?;
     for r in rows {
         let (k, n) = r?;
         s.by_kind.insert(k, n);
@@ -304,7 +315,7 @@ pub fn search(conn: &Connection, q: &SearchQuery) -> Result<Vec<ToolSummary>> {
 
     vals.extend(order_vals);
     vals.push(rusqlite::types::Value::Integer(q.limit.max(1) as i64));
-    vals.push(rusqlite::types::Value::Integer(q.offset.max(0) as i64));
+    vals.push(rusqlite::types::Value::Integer(q.offset as i64));
 
     let mut stmt = conn.prepare(&sql)?;
     let rows = stmt.query_map(rusqlite::params_from_iter(vals), map_summary)?;

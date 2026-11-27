@@ -76,9 +76,7 @@ fn write_1000_then_reopen() {
     let store = open(&dir);
     assert_eq!(store.count().unwrap(), 1000, "重启后数据必须还在");
 
-    let hits = store
-        .search(&query::parse("解压工具0000"))
-        .expect("检索");
+    let hits = store.search(&query::parse("解压工具0000")).expect("检索");
     assert_eq!(hits.len(), 1, "精确名应只命中一条: {hits:?}");
     assert_eq!(hits[0].name, "解压工具0000");
 }
@@ -202,7 +200,11 @@ fn media_decision_persisted_in_meta() {
     {
         let store = open(&dir);
         // 本地 NTFS 盘应为 WAL
-        assert!(matches!(store.journal, Journal::Wal), "warnings={:?}", store.warnings);
+        assert!(
+            matches!(store.journal, Journal::Wal),
+            "warnings={:?}",
+            store.warnings
+        );
         let info = store.info().unwrap();
         assert!(!info.db_uuid.is_empty(), "首次打开必须生成 db_uuid");
         assert_eq!(info.schema_version, "2");
@@ -259,7 +261,9 @@ fn settings_roundtrip() {
         store.get_setting("ai.provider").unwrap().as_deref(),
         Some("deepseek")
     );
-    store.set_setting("ai.provider", "openai-compatible").unwrap();
+    store
+        .set_setting("ai.provider", "openai-compatible")
+        .unwrap();
     assert_eq!(
         store.get_setting("ai.provider").unwrap().as_deref(),
         Some("openai-compatible")

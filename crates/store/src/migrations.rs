@@ -32,7 +32,8 @@ pub fn apply(conn: &mut Connection, writable: bool) -> Result<()> {
          );",
     )?;
 
-    let current: i64 = conn.query_row("SELECT ifnull(max(id),0) FROM migrations", [], |r| r.get(0))?;
+    let current: i64 =
+        conn.query_row("SELECT ifnull(max(id),0) FROM migrations", [], |r| r.get(0))?;
     let latest = latest_version();
     if current >= latest {
         return Ok(());

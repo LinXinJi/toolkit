@@ -63,7 +63,10 @@ mod tests {
 
     #[test]
     fn path_key_normalizes() {
-        assert_eq!(path_key(&PathBuf::from("C:/Tools/7z/7z.exe")), r"c:\tools\7z\7z.exe");
+        assert_eq!(
+            path_key(&PathBuf::from("C:/Tools/7z/7z.exe")),
+            r"c:\tools\7z\7z.exe"
+        );
         assert_eq!(path_key(&PathBuf::from(r"D:\X\")), r"d:\x");
     }
 

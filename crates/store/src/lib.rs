@@ -136,7 +136,9 @@ impl Store {
         let page_size: i64 = conn.query_row("PRAGMA page_size", [], |r| r.get(0))?;
         let journal: String = conn.query_row("PRAGMA journal_mode", [], |r| r.get(0))?;
         drop(conn);
-        let bytes = std::fs::metadata(&self.db_path).map(|m| m.len()).unwrap_or(0);
+        let bytes = std::fs::metadata(&self.db_path)
+            .map(|m| m.len())
+            .unwrap_or(0);
         Ok(StoreInfo {
             db_path: self.db_path.display().to_string(),
             db_uuid,
@@ -211,9 +213,7 @@ impl Store {
     /// 清空全部工具（含 FTS）。仅供测试/重置使用。
     pub fn wipe_tools(&self) -> Result<()> {
         self.submit(WriteCmd::Fn(Box::new(|conn| {
-            conn.execute_batch(
-                "DELETE FROM tools_fts; DELETE FROM launches; DELETE FROM tools;",
-            )?;
+            conn.execute_batch("DELETE FROM tools_fts; DELETE FROM launches; DELETE FROM tools;")?;
             Ok(())
         })))?;
         self.flush()
@@ -350,10 +350,7 @@ fn bootstrap_meta(conn: &Connection, media: &MediaProfile, journal: Journal) -> 
         put("created_at", now.to_string())?;
         tracing::info!("新建数据库 db_uuid 已生成");
     }
-    put(
-        "schema_version",
-        migrations::latest_version().to_string(),
-    )?;
+    put("schema_version", migrations::latest_version().to_string())?;
     // 介质决策留痕：换机/换盘后能看出"当初为什么选了 TRUNCATE"
     put("media.fs", media.fs.as_str().to_string())?;
     put("media.drive", media.drive.as_str().to_string())?;
@@ -366,8 +363,10 @@ fn bootstrap_meta(conn: &Connection, media: &MediaProfile, journal: Journal) -> 
 fn query_meta(conn: &Connection, key: &str) -> Result<Option<String>> {
     use rusqlite::OptionalExtension;
     Ok(conn
-        .query_row("SELECT value FROM meta WHERE key=?1", rusqlite::params![key], |r| {
-            r.get::<_, String>(0)
-        })
+        .query_row(
+            "SELECT value FROM meta WHERE key=?1",
+            rusqlite::params![key],
+            |r| r.get::<_, String>(0),
+        )
         .optional()?)
 }

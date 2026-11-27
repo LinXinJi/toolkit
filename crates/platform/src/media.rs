@@ -375,7 +375,11 @@ mod tests {
     fn detect_on_temp_dir_gives_wal() {
         let tmp = tempfile::tempdir().unwrap();
         let p = MediaProfile::detect(tmp.path());
-        assert!(matches!(p.journal, Journal::Wal), "本地盘应为 WAL: {}", p.describe());
+        assert!(
+            matches!(p.journal, Journal::Wal),
+            "本地盘应为 WAL: {}",
+            p.describe()
+        );
         assert!(p.batch_size >= 100);
         assert!(p.pragmas().iter().any(|s| s.contains("journal_mode")));
     }
