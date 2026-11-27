@@ -982,6 +982,9 @@ powershell -ExecutionPolicy Bypass -File scripts\gui.ps1
   「已看 12841 个文件 · 探测 638 · 命中工具 638 · 跳缓存 0」+ 已用秒数
 * 「发现已装软件」：分阶段进度（卸载表 → 开始菜单 → App 列表 → PATH），按阶段数算百分比
 * 扫描期间可以点**「取消扫描」**，遍历会在 250ms 内退出（已处理的部分保留）
+* 跑完后标题变「已完成」，进度条变成**静态满条**并出现**「收起」**按钮（不再无限滚动）
+* 底部状态栏有个**「事件通道 ✓/✗」**：显示 ✗ 就是 Tauri 的 capabilities 没授予，
+  进度事件永远收不到（详见 FAQ Q13）
 * 扫描在后台线程跑，界面全程可交互
 
 **图标**：从 exe 里提取真实图标，缓存到 `data/icons/<uid>.bmp`。
@@ -1254,6 +1257,16 @@ Tauri 的 **debug 构建**走 `devUrl`（`http://127.0.0.1:1420`），必须有 
 这些 Windows 垫片。GUI 前端的所有 npm 命令**都要在 Windows 侧**跑（`cmd /c "npm --prefix ui run …"`），
 删掉 `ui/node_modules` 用 Windows 的 npm 重装即可。反过来，在 WSL 里跑 `npm run build` 会因为
 rollup 的 win32 原生模块加载失败而报 `MODULE_NOT_FOUND`。
+
+**Q13：界面弹出「后台任务超过 120 秒没有任何进展」，或状态栏「事件通道 ✗」？**
+不是扫描的问题，是**事件通道没通**：Tauri 2 里前端 `event.listen()` 属于 core API，
+需要 ACL 授权；`src-tauri/capabilities/` 不存在（或没授予 `core:default`）时，
+`listen()` 被拒后静默失败——后端照常 `emit`，前端一个事件也收不到。
+自定义命令（`invoke`）默认放行，所以会出现“搜索能用、进度不动”这种看似矛盾的现象。
+
+修法：确认 `src-tauri/capabilities/default.json` 里有 `"permissions": ["core:default"]`
+（内含 `core:event:default`）并重新构建。改了 `capabilities/` 之后一定要重建，
+光重启窗口无效。（这个坑已修，现在状态栏会直接告诉你 ✓/✗。）
 
 ---
 

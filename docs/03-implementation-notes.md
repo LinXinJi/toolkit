@@ -293,10 +293,10 @@ config restore 1 2→ 先自动拍 pre_restore 快照(#3)，再还原；#3 可�
 ### 做了什么
 * `src-tauri`：Tauri 2 壳 + **7 个** IPC 命令（env_info / search / pending / tool_detail /
   review / launch_tool / discover）
-  > **现状（M1.5b 之后）是 10 个**：env_info / search / pending / tool_detail /
-  > icon_for / icons_available / review / launch_tool / start_discover / start_scan。
-  > 原来的 `discover` 已拆成 `start_discover`（带进度事件）；注册表在 `src-tauri/src/main.rs` 的
-  > `generate_handler!`。
+  > **现状（M1.5b 之后）是 11 个**：env_info / search / pending / tool_detail /
+  > icon_for / icons_available / review / launch_tool / start_discover / start_scan / cancel_scan。
+  > 原来的 `discover` 已拆成 `start_discover`（带进度事件），目录扫描后来补了 `start_scan` 与 `cancel_scan`；
+  > 注册表在 `src-tauri/src/main.rs` 的 `generate_handler!`。
 * `ui`：React + TS + Vite，三栏深色界面，虚拟滚动（`@tanstack/react-virtual`），
   `Ctrl+K` 搜索、`↑↓` 选择、`Enter` 预览命令、`Ctrl+Enter` 执行
 * 图标：脚本生成 64×64 32bpp ICO（不引外部工具链）
@@ -305,7 +305,7 @@ config restore 1 2→ 先自动拍 pre_restore 快照(#3)，再还原；#3 可�
 
 ### 三个决策
 1. **IPC 层不写业务逻辑**
-   每个命令全是“解析参数 → 调 store/discover/launch → 转 DTO”（当时 7 个，现在 10 个）。
+   每个命令全是“解析参数 → 调 store/discover/launch → 转 DTO”（当时 7 个，现在 11 个）。
    好处是界面行为与 CLI 不可能分叉（同一套 API），代价是复杂交互要在前端编排。
 2. **执行前必须先看到命令行**
    `Enter` 只做 `launch_tool(dry_run=true)` 并把命令行贴到详情区；
@@ -431,8 +431,10 @@ optional dependency，构建正常 876ms），但换别的依赖时可能要在
 
 > **已知副作用（测试看到的）**：LIKE 那一轮匹配的是 `lower(name)` 和 `lower(path)`，
 > 所以“改名后旧词不再命中”这个前提对**路径里的旧名**不成立（`crates/store/tests/m0.rs`
-> 的 `fts_is_updated_on_rename` 因此报红）。要么改成“旧名保留可检索”（改断言），
-> 要么 LIKE 只查 `name`（放弃按路径搜）。等定了再同步本节。
+> 的 `fts_is_updated_on_rename` 因此报红）。
+> 实测是**必现不是偶发**（单跑 3 次 3 红，`fake_tool` 的 path 就带着旧名 `C:\Fake\tools\alpha工具\alpha工具.exe`）；
+> 617a6ff 的 commit message 里“连跑 5 次全通过、属误报”的说法不对。
+> 二选一：改成“旧名保留可检索”（改断言），或 LIKE 只查 `name`（放弃按路径搜）。等定了再同步本节。
 
 **实测性能**（release）：
 * 638 条库：8~12ms
@@ -499,7 +501,7 @@ optional dependency，构建正常 876ms），但换别的依赖时可能要在
 
 这条提示是 120 秒兜底超时打出来的。查下来根因不在扫描，而在**事件通道根本没通**：
 
-```
+```text
 src-tauri/gen/schemas/capabilities.json  →  {}
 ```
 
@@ -519,3 +521,25 @@ Tauri 2 里前端调用 `event.listen()` 属于 **core API，需要 ACL 授权**
 
 **教训**：Tauri 2 的权限拒绝是"静默"的，`.catch` 是必须的工程习惯，
 否则表现就是"功能看起来挂了但没有任何报错"。
+
+### 「扫描完成了，进度条还在闪」
+
+capabilities 修好、事件通了之后紧接着的第三个反馈：活干完了，条还在无限滚动。
+
+**根因**：进度条用 `expectedStages === 0` 判断"不定长"。而**目录扫描本来就没有阶段数**
+（`expectedStages` 恒为 0），完成后这个值也不清零 —— 于是"已完成"的条仍套着
+indeterminate 的无限循环动画。
+
+**修法**：把"长什么样"从**单一条件**改成**显式三态**，且把"运行中"和"已完成"分开判：
+
+| 状态 | 判定 | 视觉 |
+| --- | --- | --- |
+| 运行中 · 目录扫描 | `running && runningKind === "scan"` | 不定长滚动条（总文件数事先不知道） |
+| 运行中 · 自动发现 | `running && expectedStages > 0` | 按已完成阶段算百分比 |
+| 已完成 | `!running` | 静态满条（绿色），`animation: none` |
+
+顺带加了**「收起」按钮**（只在完成后出现）：进度面板不必常驻，收起即清空阶段列表
+（`setStages([])`，不影响已写入的库）。「取消扫描」只在扫描运行中出现，两者不共存。
+
+**教训**：用"某个数值等于 0"来表达状态，总会在"这个数值本来就是 0"的场景里翻车；
+状态该有名字就给它一个名字（`running` + `runningKind`），而不是从别的字段反推。
