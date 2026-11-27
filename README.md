@@ -26,7 +26,8 @@
 | M2.5 换机还原（计划/执行/续跑/清单导入导出） | ✅ 完成 |
 | M2.6 离线包仓（U 盘换机零网络还原） | ✅ 完成 |
 | M3 文档索引（README/手册/`--help` 全文检索） | ✅ 完成 |
-| M3b 文档图形预览 · M4 AI(DeepSeek) · M5 打磨 | ⬜ |
+| M4 AI 辅助（描述补全 / NL→DSL 检索 / 文档问答） | ✅ 完成 |
+| M3b 文档图形预览 · M4b AI 图形面板 · M5 打磨 | ⬜ |
 
 ## 图形界面（Tauri 2）
 
@@ -95,6 +96,9 @@ cargo build --release
 ./target/release/toolkit.exe import manifest.json           # 换机后把来源补回库
 ./target/release/toolkit.exe doc discover --all --yes       # 索引 README/手册/--help
 ./target/release/toolkit.exe doc search 解压                  # 跨工具全文检索文档
+./target/release/toolkit.exe ai config --key <DEEPSEEK_KEY>   # 配置 AI（默认 DeepSeek）
+./target/release/toolkit.exe ai search 那个能解压的命令行工具     # 自然语言 → DSL → 本地执行
+./target/release/toolkit.exe ai ask 怎么批量解压 7z            # 基于本地文档作答（带引用）
 ./target/release/toolkit.exe pkg import setup.msi --tool 7z   # 把安装包缓存进包仓
 ./target/release/toolkit.exe pkg list                        # 看包仓占用
 ./target/release/toolkit.exe restore --offline               # 完全离线还原（U 盘换机）
@@ -137,7 +141,7 @@ data/
 ## 测试与验收
 
 ```bash
-cargo test          # 110 个单元/集成测试（其中 5 个仅 Windows 编译）
+cargo test          # 133 个单元/集成测试（其中 5 个仅 Windows 编译）
 ```
 
 ```powershell
@@ -158,6 +162,7 @@ crates/discover   目录扫描器 + 增量指纹（walk → probe → store 三�
 crates/launch     启动器：LaunchSpec → 真实进程（含输出捕获与启动历史）
 crates/config     配置文件管理：登记/快照/diff/还原/敏感掩码/候选探测
 crates/discover   含 docs 模块：文档发现 + 正文抽取（md/txt/html）+ --help 抓取
+crates/ai         AI 辅助：OpenAI 兼容客户端(curl)、缓存、预算、脱敏、DSL 净化
 crates/install    换机还原：差异计划/适配器(winget·scoop·choco)/可续执行/清单导入导出
 src-tauri         Tauri 2 壳 + IPC（薄层：不写业务逻辑，复用 store）
 ui                React + TS + Vite 三栏界面

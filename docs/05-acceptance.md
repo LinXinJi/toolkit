@@ -254,13 +254,32 @@ cargo run -p toolkit-gui
 - [ ] 同一工具重复 discover 不产生重复条目
 - [ ] `doc show` 显示元数据 + 正文前 40 行
 
+### 2.12 AI 辅助（M4）
+
+```powershell
+.\target\release\toolkit.exe --data-dir F:\accept-ai ai status
+.\target\release\toolkit.exe --data-dir F:\accept-ai ai config --key <你的 DeepSeek Key>
+.\target\release\toolkit.exe --data-dir F:\accept-ai ai describe <工具>
+.\target\release\toolkit.exe --data-dir F:\accept-ai ai search 能解压的命令行工具
+.\target\release\toolkit.exe --data-dir F:\accept-ai ai ask 怎么解压 7z
+```
+
+- [ ] 未配 Key 时 `ai status` 显示"已配置 否"并给出指引
+- [ ] `ai describe` **只打印草稿**，不加 `--yes` 不写库
+- [ ] `--yes` 后 `search` 能看到新描述，`desc_src` 为 `ai`
+- [ ] `ai search` 第一行打印"查询 DSL：…"，且只含 `kind:/tag:/cat:` 与普通词
+- [ ] 断网或 Key 错误时 `ai search` **自动退化为关键词检索**，不崩
+- [ ] `ai ask` 答案带 `[1][2]` 引用，`doc show <id>` 能核对原文
+- [ ] 同一问题问两遍 → 第二次提示"命中本地缓存，未产生费用"
+- [ ] 超过 `--budget` 后拒绝调用并说明原因
+
 ---
 
 ## 3. 明确不在本次验收范围
 
 | 项 | 状态 | 说明 |
 | --- | --- | --- |
-| AI 辅助（DeepSeek） | 未实现 | M4 才接；数据层只留了 `ai_cache`/`ai_usage` 表 |
+| AI 图形面板 | 未实现 | CLI 已可用；GUI 面板在 M4b |
 | 离线包仓 / U 盘零网络还原 | 未实现 | v1.1（`artifacts` 表已就绪） |
 | msstore / msi 自动安装 | 未实现 | D 级目前只出人工清单 |
 | GUI 图标 / 扫描进度流 | ✅ 已实现 | M1.5b（图标、`tk://progress`、界面内扫描） |

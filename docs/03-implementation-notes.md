@@ -607,3 +607,40 @@ indeterminate 的无限循环动画。
 * GUI 里的文档预览面板（现在只能 `doc open` 交给系统程序）
 * 工具的"文档"页签、以及在详情里直接看 README
 * AI 摘要（属于 M4：DeepSeek 无 embedding 接口，计划用 FTS 粗排 + LLM 摘要）
+
+## M4 AI 辅助（第一版，无真实调用）
+
+### 做的事
+* `crates/ai`：OpenAI 兼容客户端（**系统 curl**）、`ai_cache`、每日 token 预算、`ai_usage`、脱敏、DSL 净化
+* 三能力：`ai describe` / `ai search`（NL→DSL）/ `ai ask`（文档问答 + 引用）
+* 默认 DeepSeek：`base_url=https://api.deepseek.com`、`model=deepseek-chat`
+
+### 五个设计决策
+1. **HTTP 用 curl**（与包仓下载一致）；API Key 走 curl `--config` 临时文件，**不进命令行参数**
+2. **NL 检索只产出 DSL**，经白名单净化后交给本地 SQL —— AI 碰不到数据库
+3. **文档问答不用向量**：DeepSeek 无 embedding → FTS5 BM25 粗排 + LLM 回答
+4. **system 提示恒定**，可变内容全放 user，命中 prefix cache 降价
+5. **降级优先于失败**：AI 不可用时 `ai search` 退化关键词，而不是整条命令崩掉
+
+### 两个被测试抓到的真 bug
+1. **脱敏只处理当前用户**：文档里提到别人的账户名（`C:\Users\alice\...`）会原样外发。
+   改成扫描任意 `\Users\<名字>` 并替换为 `%USER%`。
+2. **全角冒号把 DSL 整个吃掉**：模型回 `好的：kind:cli 解压`，按半角切分后整串被丢，
+   DSL 变空。改成归一化全角标点 + **在 token 内扫描**已知前缀；顺带丢弃 `-rf` 这类参数。
+
+### 实测（没有真实 Key）
+| 场景 | 结果 |
+|---|---|
+| `ai status`（无 Key） | `已配置 否` + 配置指引 |
+| `ai search --no-ai` | 走本地关键词，打印 `查询 DSL：…` |
+| 假 Key + 不可达地址 → `ai search` | `curl (7) Could not connect` → **自动退化关键词** |
+| 假 Key + 不可达地址 → `ai ask` | 报 HTTP 失败，不崩 |
+| `ai config --clear-key` | 清空并回到未配置 |
+
+> ⚠️ **没做过真实 API 调用**（手上没有 Key）。待验证三点：鉴权头、DeepSeek 响应结构解析、
+> 真实计费与 prefix cache 命中率。验收清单 2.12 里给了逐步验证命令。
+
+### 还没做（M4b）
+* GUI 的 AI 面板（批量描述审批队列、问答侧栏）
+* 命令建议（草稿 + 危险命令红标 + 二次确认）
+* 重复工具归并建议（按 `head_hash` 分组 + LLM 判断）
