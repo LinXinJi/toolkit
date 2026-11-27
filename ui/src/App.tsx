@@ -434,6 +434,18 @@ export default function App() {
               ) : (
                 <>
                   没有匹配的工具。
+                  {(env?.counts.pending ?? 0) > 0 && (
+                    <>
+                      <br />
+                      <span className="hint-inline">
+                        注意：还有 <b>{env?.counts.pending}</b> 条草稿未确认，草稿不参与搜索。
+                      </span>
+                      <br />
+                      <button className="link" onClick={() => { setView("pending"); setKindFilter(null); setQuery(""); }}>
+                        去待确认里看看
+                      </button>
+                    </>
+                  )}
                   <br />
                   点「发现已装软件」，或在上方填个目录扫描，或用{" "}
                   <span className="mono">Ctrl+K</span> 换个词。

@@ -384,29 +384,66 @@ pub fn stats(conn: &Connection) -> Result<Stats> {
     })
 }
 
-/// 检索：FTS + 过滤 + 排序。
+/// 检索：FTS（词级 + 前缀）+ LIKE（中缀兜底）+ 过滤 + 排序。
 ///
-/// 排序策略：
-/// 1. 精确名命中优先（`LIKE %query%`，保证"输入 git 时 git 排在 GitHub Desktop 前面"）
-/// 2. bm25（weights: name 10 / bigram 6 / 简短描述 3 / 长描述 1 / 厂商 1）
-/// 3. use_score（常用度）
+/// 为什么要两层：
+/// * FTS5 是**词级**匹配，`note` 搜不到 `notepad` —— 所以 ASCII 词用前缀查询 `"note"*`
+/// * 前缀也救不了中缀：`lookup` 永远匹配不到 `nslookup` —— 所以再用 LIKE 兜一层
+///
+/// 结果顺序：FTS 命中的（bm25 排序）在前，LIKE 补上的（精确/前缀/包含）在后，
+/// 这样"最好猜的"不会因为兜底查询而被稀释。
 pub fn search(conn: &Connection, q: &SearchQuery) -> Result<Vec<ToolSummary>> {
     let tokens = query_tokens(&q.free);
     let expr = match_expr(&tokens);
+    let limit = q.limit.max(1);
 
+    let mut out = if let Some(e) = &expr {
+        run_query(conn, q, Some(e), None, &Default::default(), limit)?
+    } else if tokens.raw.is_empty() {
+        run_query(conn, q, None, None, &Default::default(), limit)?
+    } else {
+        Vec::new()
+    };
+
+    // LIKE 兜底：只补 FTS 没覆盖到的名额
+    if out.len() < limit && !tokens.raw.is_empty() {
+        let have: std::collections::HashSet<i64> = out.iter().map(|t| t.id).collect();
+        let rest = limit - out.len();
+        let extra = run_query(conn, q, None, Some(&tokens.raw), &have, rest)?;
+        out.extend(extra);
+    }
+    if q.offset > 0 && out.len() > q.offset {
+        out.drain(..q.offset);
+    }
+    Ok(out)
+}
+
+/// 一次具体查询：`fts` 与 `like` 互斥（都不给 = 纯过滤列表）。
+fn run_query(
+    conn: &Connection,
+    q: &SearchQuery,
+    fts: Option<&str>,
+    like: Option<&str>,
+    exclude: &std::collections::HashSet<i64>,
+    limit: usize,
+) -> Result<Vec<ToolSummary>> {
     let mut sql = format!("SELECT {SUMMARY_COLS} FROM tools t");
-    if expr.is_some() {
+    if fts.is_some() {
         sql.push_str(" JOIN tools_fts ON tools_fts.rowid = t.id");
     }
 
     let mut conds: Vec<String> = Vec::new();
     let mut vals: Vec<rusqlite::types::Value> = Vec::new();
-    let mut order: Vec<String> = Vec::new();
-    let mut order_vals: Vec<rusqlite::types::Value> = Vec::new();
 
-    if let Some(e) = &expr {
+    if let Some(e) = fts {
         conds.push("tools_fts MATCH ?".to_string());
-        vals.push(rusqlite::types::Value::Text(e.clone()));
+        vals.push(rusqlite::types::Value::Text(e.to_string()));
+    }
+    if let Some(pattern) = like {
+        conds.push("(lower(t.name) LIKE ? OR lower(t.path) LIKE ?)".to_string());
+        let p = format!("%{}%", pattern.to_lowercase());
+        vals.push(rusqlite::types::Value::Text(p.clone()));
+        vals.push(rusqlite::types::Value::Text(p));
     }
     if !q.kinds.is_empty() {
         let ph = vec!["?"; q.kinds.len()].join(",");
@@ -442,21 +479,43 @@ pub fn search(conn: &Connection, q: &SearchQuery) -> Result<Vec<ToolSummary>> {
         );
         vals.push(rusqlite::types::Value::Text(c.clone()));
     }
+    if !exclude.is_empty() {
+        let ph = vec!["?"; exclude.len()].join(",");
+        conds.push(format!("t.id NOT IN ({ph})"));
+        for id in exclude {
+            vals.push(rusqlite::types::Value::Integer(*id));
+        }
+    }
 
     if !conds.is_empty() {
         sql.push_str(" WHERE ");
         sql.push_str(&conds.join(" AND "));
     }
 
-    if !tokens.raw.is_empty() {
-        order.push(
-            "CASE WHEN lower(t.name) = ? THEN 0 WHEN lower(t.name) LIKE ? THEN 1 ELSE 2 END ASC"
-                .to_string(),
-        );
-        order_vals.push(rusqlite::types::Value::Text(tokens.raw.clone()));
-        order_vals.push(rusqlite::types::Value::Text(format!("%{}%", tokens.raw)));
+    // 排序里的占位符必须排在 WHERE 的绑定值之后
+    let mut order_vals: Vec<rusqlite::types::Value> = Vec::new();
+    let mut order: Vec<String> = Vec::new();
+    let raw = q.free.trim().to_lowercase();
+    if !raw.is_empty() {
+        if like.is_some() {
+            order.push(
+                "CASE WHEN lower(t.name)=? THEN 0 WHEN lower(t.name) LIKE ? THEN 1 \
+                 WHEN lower(t.name) LIKE ? THEN 2 ELSE 3 END ASC"
+                    .to_string(),
+            );
+            order_vals.push(rusqlite::types::Value::Text(raw.clone()));
+            order_vals.push(rusqlite::types::Value::Text(format!("{raw}%")));
+            order_vals.push(rusqlite::types::Value::Text(format!("%{raw}%")));
+        } else {
+            order.push(
+                "CASE WHEN lower(t.name)=? THEN 0 WHEN lower(t.name) LIKE ? THEN 1 ELSE 2 END ASC"
+                    .to_string(),
+            );
+            order_vals.push(rusqlite::types::Value::Text(raw.clone()));
+            order_vals.push(rusqlite::types::Value::Text(format!("%{raw}%")));
+        }
     }
-    if expr.is_some() {
+    if fts.is_some() {
         order.push("bm25(tools_fts, 10.0, 6.0, 3.0, 1.0, 1.0, 1.0) ASC".to_string());
     }
     order.push("t.use_score DESC".to_string());
@@ -464,11 +523,9 @@ pub fn search(conn: &Connection, q: &SearchQuery) -> Result<Vec<ToolSummary>> {
 
     sql.push_str(" ORDER BY ");
     sql.push_str(&order.join(", "));
-    sql.push_str(" LIMIT ? OFFSET ?");
-
+    sql.push_str(" LIMIT ?");
     vals.extend(order_vals);
-    vals.push(rusqlite::types::Value::Integer(q.limit.max(1) as i64));
-    vals.push(rusqlite::types::Value::Integer(q.offset as i64));
+    vals.push(rusqlite::types::Value::Integer(limit as i64));
 
     let mut stmt = conn.prepare(&sql)?;
     let rows = stmt.query_map(rusqlite::params_from_iter(vals), map_summary)?;
@@ -478,6 +535,7 @@ pub fn search(conn: &Connection, q: &SearchQuery) -> Result<Vec<ToolSummary>> {
     }
     Ok(out)
 }
+
 
 // ── 审核队列（docs/04 §2）─────────────────────────────────────────────────
 

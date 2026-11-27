@@ -152,10 +152,12 @@ pub fn match_expr(t: &Tokens) -> Option<String> {
 
     let mut groups: Vec<String> = Vec::new();
     if !t.ascii.is_empty() {
+        // 拉丁/数字词用**前缀**查询：FTS5 是词级匹配，
+        // 不加星号的话 "note" 永远找不到 "notepad"
         groups.push(
             t.ascii
                 .iter()
-                .map(|s| quote(s))
+                .map(|s| format!("{}*", quote(s)))
                 .collect::<Vec<_>>()
                 .join(" AND "),
         );
@@ -236,21 +238,31 @@ mod tests {
     fn mixed_query_ands_ascii_and_ors_cjk() {
         // “解压工具0000” 必须精确到那个 0000，而不是所有解压类工具
         let e = match_expr(&query_tokens("解压工具0000")).unwrap();
-        assert!(e.starts_with("\"0000\" AND ("), "实际: {e}");
+        assert!(e.starts_with("\"0000\"* AND ("), "实际: {e}");
         assert!(e.contains("解压"));
     }
 
     #[test]
-    fn multiple_ascii_terms_are_anded() {
+    fn multiple_ascii_terms_are_anded_with_prefix() {
+        // 拉丁词必须带 * 前缀：FTS5 是词级匹配，否则 "note" 搜不到 "notepad"
         let e = match_expr(&query_tokens("git cli")).unwrap();
-        assert_eq!(e, "\"git\" AND \"cli\"");
+        assert_eq!(e, "\"git\"* AND \"cli\"*");
+    }
+
+    #[test]
+    fn cjk_terms_get_no_prefix_star() {
+        // 汉字已经是 bigram 碎片，再加 * 会把召回放大成噪音
+        let e = match_expr(&query_tokens("解压")).unwrap();
+        assert_eq!(e, "\"解压\"");
+        assert!(!e.contains('*'));
     }
 
     #[test]
     fn quote_in_query_cannot_break_syntax() {
         // `"` 不是词字符，会被当作分隔符；关键是不能把裸引号递进 FTS 表达式
         let e = match_expr(&query_tokens("a\"b")).unwrap();
-        assert_eq!(e, "\"a\" AND \"b\"");
+        assert_eq!(e, "\"a\"* AND \"b\"*");
+        // 注入防御：裸引号不能漏进表达式（"a b" 这类会变成两个词）
         assert!(!e.contains("\"\""));
     }
 }

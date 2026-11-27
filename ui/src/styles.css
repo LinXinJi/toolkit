@@ -398,3 +398,16 @@ input:focus {
 .badge.b-script {
   background: #2a3a2f;
 }
+
+.hint-inline {
+  color: var(--warn);
+  font-size: 12px;
+}
+button.link {
+  background: none;
+  border: none;
+  color: var(--accent);
+  padding: 2px 0;
+  text-decoration: underline;
+  cursor: pointer;
+}
