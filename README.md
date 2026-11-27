@@ -55,7 +55,8 @@ powershell -ExecutionPolicy Bypass -File scripts\gui.ps1 -Release
 > | 终端里 `拒绝访问 (os error 5)` | **旧的 toolkit-gui.exe 还在运行**，锁住了 `target\debug\toolkit-gui.exe`，cargo 无法覆盖 | 关掉窗口；脚本会自动清理残留进程 |
 > | `'tsc' 不是内部或外部命令` | `node_modules` 是在 WSL 里用 Linux npm 装的，缺 `.cmd` 垫片 | 删掉 `ui/node_modules`，用 Windows 的 npm 重装 |
 
-> ⚠️ **不要在 WSL 里 `npm install` 后再用 Windows 的 npm/cargo 构建 GUI**：
+> ⚠️ **GUI 前端的所有 npm 命令一律在 Windows 侧执行**（`cmd /c "npm --prefix ui run …"`）。
+> WSL 的 npm 装的 `node_modules` 在 Windows 上跑不起来，反之亦然。原始症状：
 > Linux 装的 `node_modules/.bin` 是符号链接、没有 `.cmd`，Windows 侧会报
 > `'tsc' 不是内部或外部命令`、Vite 也起不来。要么全程在 Windows 做前端，
 > 要么删掉 `ui/node_modules` 用 Windows npm 重装。

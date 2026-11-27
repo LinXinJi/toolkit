@@ -373,3 +373,36 @@ optional dependency，构建正常 876ms），但换别的依赖时可能要在
 验证方法（不依赖"看窗口"）：启动 GUI 后用
 `Get-NetTCPConnection -RemotePort 1420 -State Established` 看是否有来自
 `toolkit-gui.exe` 的已建立连接——这能证明 WebView 真的把页面拉下来了。
+
+### GUI 交互修正（用户反馈）
+
+**问题**：点「待确认」后点类型「脚本」→ 列表空，但计数显示 47。
+
+**根因**：前端把「视图」和「类型」做成了**互斥的单一状态**，
+点类型就覆盖了 pending 上下文；而 `search` 默认只查 `confirmed`，
+于是 `kind:script` 把待确认的脚本全过滤掉了。
+
+**验证**（CLI 直接对照）：
+
+| 查询 | 结果 |
+|---|---|
+| `review:pending` | 4 条 ✓ |
+| `review:pending kind:script` | 4 条 ✓ |
+| `kind:script`（旧界面实际发的） | 0 条 ✗ |
+
+**修复**：拆成两个独立维度求交 —— `view`（全部/待确认/星标）+ `kindFilter`（类型），
+查询串由 `buildQuery()` 拼装：
+```ts
+[text, view==="pending" ? "review:pending" : "", kindFilter ? `kind:${kindFilter}` : ""]
+```
+配套：
+* 类型计数只在"未按类型筛选"时更新，否则点了类型计数会塌缩成一项
+* 类型项再点一次取消筛选，侧栏标题右侧提供「清除」
+* 空状态区分场景：说明"当前视图里没有 X 类型"，而不是笼统的"没有匹配"
+
+**滚动条**：WebView2 是 Chromium，用 `::-webkit-scrollbar` 收窄到 10px、
+做成半透明在悬停时变亮，避免深色界面里默认滚动条又亮又粗。
+
+> 又一次踩到 WSL/Windows 双 npm 的坑：`node_modules` 现在由 **Windows** npm 安装，
+> 从 WSL 跑 `npm run build` 会因为 rollup 的 win32 原生模块加载失败而报 `MODULE_NOT_FOUND`。
+> 结论：GUI 前端的所有 npm 命令**都走 Windows**（`cmd /c "npm --prefix ui run …"`）。

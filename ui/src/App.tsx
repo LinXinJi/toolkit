@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import { listen } from "@tauri-apps/api/event";
 import {
@@ -13,7 +13,17 @@ import {
   type ToolSummary,
 } from "./api";
 
-type Filter = { kind: "all" | "pending" | "fav" } | { kind: "type"; value: Kind };
+/** 视图与类型是两个独立维度，组合起来求交（不能互相覆盖） */
+type View = "all" | "pending" | "fav";
+
+/** 组装后端查询串：视图 → review:/fav:，类型 → kind: */
+function buildQuery(text: string, view: View, kindFilter: Kind | null): string {
+  const parts = [text.trim()];
+  if (view === "pending") parts.push("review:pending");
+  if (view === "fav") parts.push("fav:1");
+  if (kindFilter) parts.push(`kind:${kindFilter}`);
+  return parts.filter(Boolean).join(" ");
+}
 
 const KIND_ORDER: Kind[] = ["exe", "cli", "shortcut", "msix", "script", "url", "plugin"];
 
@@ -77,7 +87,10 @@ function RowIcon({ id, kind }: { id: number; kind: Kind }) {
 export default function App() {
   const [env, setEnv] = useState<EnvInfo | null>(null);
   const [query, setQuery] = useState("");
-  const [filter, setFilter] = useState<Filter>({ kind: "all" });
+  const [view, setView] = useState<View>("all");
+  const [kindFilter, setKindFilter] = useState<Kind | null>(null);
+  /** 类型计数只在"未按类型筛选"时更新，避免点了类型后计数塌缩成一项 */
+  const [kindCounts, setKindCounts] = useState<{ k: Kind; n: number }[]>([]);
   const [hits, setHits] = useState<ToolSummary[]>([]);
   const [selected, setSelected] = useState<number | null>(null);
   const [detail, setDetail] = useState<Tool | null>(null);
@@ -129,20 +142,19 @@ export default function App() {
     let cancelled = false;
     const timer = window.setTimeout(async () => {
       try {
-        let data: ToolSummary[];
-        if (filter.kind === "pending") {
-          data = await api.pending(500);
-        } else {
-          let q = query;
-          if (filter.kind === "fav") q = `${q} fav:1`.trim();
-          if (filter.kind === "type") q = `${q} kind:${filter.value}`.trim();
-          data = await api.search(q, 500, 0);
-        }
+        const data = await api.search(buildQuery(query, view, kindFilter), 500, 0);
         if (!cancelled) {
           setHits(data);
           setSelected((prev) =>
             prev && data.some((h) => h.id === prev) ? prev : data.length ? data[0].id : null,
           );
+          if (!kindFilter) {
+            const counts = new Map<Kind, number>();
+            for (const h of data) counts.set(h.kind, (counts.get(h.kind) ?? 0) + 1);
+            setKindCounts(
+              KIND_ORDER.filter((k) => counts.has(k)).map((k) => ({ k, n: counts.get(k)! })),
+            );
+          }
         }
       } catch (e) {
         if (!cancelled) setNotice(`检索失败：${String(e)}`);
@@ -152,7 +164,7 @@ export default function App() {
       cancelled = true;
       window.clearTimeout(timer);
     };
-  }, [query, filter, reloadKey]);
+  }, [query, view, kindFilter, reloadKey]);
 
   useEffect(() => {
     if (selected == null) {
@@ -297,12 +309,6 @@ export default function App() {
     overscan: 12,
   });
 
-  const facets = useMemo(() => {
-    const counts = new Map<Kind, number>();
-    for (const h of hits) counts.set(h.kind, (counts.get(h.kind) ?? 0) + 1);
-    return KIND_ORDER.filter((k) => counts.has(k)).map((k) => ({ k, n: counts.get(k)! }));
-  }, [hits]);
-
   const statusLine =
     notice || (running ? "正在后台扫描，进度见上方…" : "Ctrl+K 搜索 · ↑↓ 选择 · Enter 预览命令 · Ctrl+Enter 执行");
 
@@ -329,7 +335,8 @@ export default function App() {
         </div>
         <button
           onClick={() => {
-            setFilter({ kind: "pending" });
+            setView("pending");
+            setKindFilter(null);
             setQuery("");
           }}
         >
@@ -372,32 +379,42 @@ export default function App() {
       <div className="main">
         <div className="facets">
           <div className="facet-title">视图</div>
-          <div
-            className={`facet ${filter.kind === "all" ? "active" : ""}`}
-            onClick={() => setFilter({ kind: "all" })}
-          >
-            <span>全部</span>
-            <span className="n">{filter.kind === "all" ? hits.length : ""}</span>
+          {([
+            ["all", "全部"],
+            ["pending", "待确认"],
+            ["fav", "星标"],
+          ] as [View, string][]).map(([v, label]) => (
+            <div
+              key={v}
+              className={`facet ${view === v ? "active" : ""}`}
+              onClick={() => setView(v)}
+            >
+              <span>{label}</span>
+              <span className="n">
+                {v === "pending" ? (env?.counts.pending ?? "") : v === "all" && !kindFilter ? hits.length : ""}
+              </span>
+            </div>
+          ))}
+
+          <div className="facet-title">
+            按类型
+            {kindFilter && (
+              <span
+                className="clear"
+                onClick={() => setKindFilter(null)}
+                title="清除类型筛选"
+              >
+                清除
+              </span>
+            )}
           </div>
-          <div
-            className={`facet ${filter.kind === "pending" ? "active" : ""}`}
-            onClick={() => setFilter({ kind: "pending" })}
-          >
-            <span>待确认</span>
-            <span className="n">{env?.counts.pending ?? ""}</span>
-          </div>
-          <div
-            className={`facet ${filter.kind === "fav" ? "active" : ""}`}
-            onClick={() => setFilter({ kind: "fav" })}
-          >
-            <span>星标</span>
-          </div>
-          <div className="facet-title">按类型</div>
-          {facets.map(({ k, n }) => (
+          {kindCounts.length === 0 && <div className="facet-empty">（当前视图没有类型）</div>}
+          {kindCounts.map(({ k, n }) => (
             <div
               key={k}
-              className={`facet ${filter.kind === "type" && filter.value === k ? "active" : ""}`}
-              onClick={() => setFilter({ kind: "type", value: k })}
+              className={`facet ${kindFilter === k ? "active" : ""}`}
+              onClick={() => setKindFilter(kindFilter === k ? null : k)}
+              title={`只显示「${KIND_LABEL[k]}」，再点一次取消`}
             >
               <span>{KIND_LABEL[k]}</span>
               <span className="n">{n}</span>
@@ -408,9 +425,20 @@ export default function App() {
         <div className="list" ref={listRef}>
           {hits.length === 0 ? (
             <div className="empty">
-              没有匹配的工具。
-              <br />
-              点「发现已装软件」，或在上方填个目录扫描，或用 <span className="mono">Ctrl+K</span> 换个词。
+              {kindFilter ? (
+                <>
+                  当前视图里没有「{KIND_LABEL[kindFilter]}」类型的条目。
+                  <br />
+                  点左栏「清除」去掉类型筛选，或换个视图。
+                </>
+              ) : (
+                <>
+                  没有匹配的工具。
+                  <br />
+                  点「发现已装软件」，或在上方填个目录扫描，或用{" "}
+                  <span className="mono">Ctrl+K</span> 换个词。
+                </>
+              )}
             </div>
           ) : (
             <div style={{ height: virtualizer.getTotalSize(), position: "relative" }}>
