@@ -145,6 +145,11 @@ enum Cmd {
         #[arg(long)]
         offline: bool,
     },
+    /// AI 辅助：描述补全 / 自然语言检索 / 文档问答（只给建议，不执行）
+    Ai {
+        #[command(subcommand)]
+        action: AiCmd,
+    },
     /// 文档索引：发现 README/手册、全文检索
     Doc {
         #[command(subcommand)]
@@ -275,6 +280,7 @@ fn main() -> Result<()> {
             resume,
             offline,
         ),
+        Cmd::Ai { action } => aicmd(&store, &data, action),
         Cmd::Doc { action } => doccmd(&store, &data, action),
         Cmd::Pkg { action } => pkg(&store, &data, action),
         Cmd::Export { out } => export_manifest(&store, &data, out),
@@ -1402,4 +1408,245 @@ fn snippet(data_root: &std::path::Path, doc_id: i64, query: &str) -> Option<Stri
     let start = approx.saturating_sub(40);
     let end = (approx + 80).min(chars.len());
     Some(chars[start..end].iter().collect::<String>().replace('\n', " "))
+}
+
+
+// ── AI 辅助（M4）──────────────────────────────────────────────────────────
+
+#[derive(Subcommand, Debug)]
+enum AiCmd {
+    /// 查看 AI 配置与用量（Key 不会显示）
+    Status,
+    /// 配置 provider / key / 模型 / 每日预算
+    Config {
+        #[arg(long)]
+        key: Option<String>,
+        #[arg(long)]
+        model: Option<String>,
+        #[arg(long)]
+        base_url: Option<String>,
+        /// 每日 token 上限（护栏）
+        #[arg(long)]
+        budget: Option<i64>,
+        /// 清空已保存的 Key
+        #[arg(long)]
+        clear_key: bool,
+    },
+    /// 生成工具描述草稿（默认只打印，加 --yes 才写入）
+    Describe {
+        /// 工具 id 或名字；不给则配合 --all
+        tool: Option<String>,
+        /// 处理所有"没有描述"的已确认工具
+        #[arg(long)]
+        all: bool,
+        #[arg(short, long, default_value_t = 20)]
+        limit: usize,
+        /// 真的写入 desc_short（desc_src 标为 ai）
+        #[arg(long)]
+        yes: bool,
+    },
+    /// 自然语言检索：先翻译成 DSL，再由本地执行
+    Search {
+        words: Vec<String>,
+        #[arg(short, long, default_value_t = 20)]
+        limit: usize,
+        /// 不调用模型，直接按关键词搜
+        #[arg(long)]
+        no_ai: bool,
+    },
+    /// 基于本地文档索引回答问题（带引用）
+    Ask {
+        words: Vec<String>,
+        /// 检索几篇文档作为上下文
+        #[arg(long, default_value_t = 3)]
+        top_k: usize,
+    },
+}
+
+fn aicmd(store: &Store, data: &DataDir, action: AiCmd) -> Result<()> {
+    match action {
+        AiCmd::Status => {
+            let st = toolkit_ai::status(store)?;
+            println!("已配置     {}", if st.configured { "是" } else { "否（运行 `toolkit ai config --key <KEY>`）" });
+            println!("接口       {}", st.base_url);
+            println!("模型       {}", st.model);
+            println!("今日用量   {} / {} token", st.tokens_today, st.daily_budget);
+            println!("累计调用   {} 次（输入 {} / 输出 {} token）", st.calls, st.tokens_in, st.tokens_out);
+            println!("缓存条目   {}（命中不发请求、不花钱）", st.cache_entries);
+            Ok(())
+        }
+        AiCmd::Config {
+            key,
+            model,
+            base_url,
+            budget,
+            clear_key,
+        } => {
+            if clear_key {
+                store.set_setting("ai.api_key", "")?;
+                println!("已清空 AI Key");
+            }
+            if let Some(k) = key {
+                store.set_setting("ai.api_key", k.trim())?;
+                println!("已保存 AI Key（存本地 settings 表；后续版本改用 DPAPI 加密）");
+            }
+            if let Some(m) = model {
+                store.set_setting("ai.model", &m)?;
+                println!("模型 → {m}");
+            }
+            if let Some(b) = base_url {
+                store.set_setting("ai.base_url", &b)?;
+                println!("接口 → {b}");
+            }
+            if let Some(n) = budget {
+                store.set_setting("ai.daily_token_budget", &n.to_string())?;
+                println!("每日预算 → {n} token");
+            }
+            Ok(())
+        }
+        AiCmd::Describe {
+            tool,
+            all,
+            limit,
+            yes,
+        } => ai_describe(store, tool, all, limit, yes),
+        AiCmd::Search {
+            words,
+            limit,
+            no_ai,
+        } => ai_search(store, &words.join(" "), limit, no_ai),
+        AiCmd::Ask { words, top_k } => ai_ask(store, data, &words.join(" "), top_k),
+    }
+}
+
+fn ai_describe(
+    store: &Store,
+    tool: Option<String>,
+    all: bool,
+    limit: usize,
+    yes: bool,
+) -> Result<()> {
+    let cfg = toolkit_ai::load_config(store)?;
+    if !cfg.configured() {
+        anyhow::bail!("未配置 API Key：先运行 `toolkit ai config --key <KEY>`");
+    }
+    let targets: Vec<toolkit_core::Tool> = match tool {
+        Some(k) => vec![wizard::resolve_tool(store, &k)?],
+        None if all => {
+            let mut missing: Vec<_> = store
+                .list_confirmed(100_000)?
+                .into_iter()
+                .filter(|t| t.desc_short.is_none() || t.desc_src.as_deref() != Some("manual"))
+                .collect();
+            missing.truncate(limit);
+            missing
+        }
+        None => anyhow::bail!("请给一个工具，或用 `--all` 处理没有描述的工具"),
+    };
+    if targets.is_empty() {
+        println!("没有需要补描述的工具。");
+        return Ok(());
+    }
+
+    let mut written = 0usize;
+    for t in &targets {
+        // 有 README 就用它增强（比只看文件名准得多）
+        let excerpt = store
+            .list_docs(t.id, 20)?
+            .into_iter()
+            .find(|d| d.kind == "readme" || d.kind == "manual")
+            .and_then(|d| store.read_doc_text(d.id));
+        let draft = toolkit_ai::tasks::describe(store, &cfg, t, excerpt.as_deref())?;
+        let flag = if draft.degraded { "（降级：模型输出非 JSON）" } else { "" };
+        println!(
+            "{}  →  {}{}\n   标签：{}   分类：{}",
+            truncate(&t.name, 28),
+            draft.desc_short,
+            flag,
+            if draft.tags.is_empty() { "-".to_string() } else { draft.tags.join(", ") },
+            draft.category.clone().unwrap_or_else(|| "-".into())
+        );
+        if yes {
+            let mut updated = t.clone();
+            updated.desc_short = Some(draft.desc_short.clone());
+            updated.desc_src = Some("ai".to_string());
+            if !draft.tags.is_empty() {
+                let mut map = match updated.extra.take() {
+                    Some(serde_json::Value::Object(m)) => m,
+                    _ => serde_json::Map::new(),
+                };
+                map.insert("ai_tags".into(), serde_json::Value::Array(
+                    draft.tags.iter().map(|s| serde_json::Value::String(s.clone())).collect(),
+                ));
+                updated.extra = Some(serde_json::Value::Object(map));
+            }
+            store.upsert_one(updated)?;
+            written += 1;
+        }
+    }
+    if yes {
+        println!("\n已写入 {written} 条描述（desc_src=ai）。不满意可再手改，或 `--yes` 重跑覆盖。");
+    } else {
+        println!("\n以上为草稿，未写入。确认后加 `--yes` 写入。");
+    }
+    Ok(())
+}
+
+fn ai_search(store: &Store, query: &str, limit: usize, no_ai: bool) -> Result<()> {
+    let dsl = if no_ai {
+        toolkit_ai::tasks::fallback_dsl(query)
+    } else {
+        let cfg = toolkit_ai::load_config(store)?;
+        if !cfg.configured() {
+            println!("（未配置 AI，退化为关键词检索）");
+            toolkit_ai::tasks::fallback_dsl(query)
+        } else {
+            match toolkit_ai::tasks::nl_to_dsl(store, &cfg, query) {
+                Ok((dsl, degraded)) => {
+                    if degraded {
+                        println!("（模型输出不可用，退化为关键词）");
+                    }
+                    dsl
+                }
+                Err(e) => {
+                    println!("（AI 调用失败：{e}；退化为关键词检索）");
+                    toolkit_ai::tasks::fallback_dsl(query)
+                }
+            }
+        }
+    };
+    println!("查询 DSL：{dsl}\n");
+    let mut q = query::parse(&dsl);
+    q.limit = limit;
+    // 让 NL 检索能看到草稿（否则"我刚扫的东西"搜不到会显得很蠢）
+    q.review = toolkit_core::query::ReviewFilter::All;
+    let hits = store.search(&q)?;
+    print_list(&hits);
+    Ok(())
+}
+
+fn ai_ask(store: &Store, data: &DataDir, question: &str, top_k: usize) -> Result<()> {
+    let cfg = toolkit_ai::load_config(store)?;
+    if !cfg.configured() {
+        anyhow::bail!("未配置 API Key：先运行 `toolkit ai config --key <KEY>`（文档问答需要模型）");
+    }
+    let ans = toolkit_ai::tasks::ask(store, &cfg, &data.root, question, top_k)?;
+    println!("{}", ans.text);
+    if !ans.citations.is_empty() {
+        println!("\n引用：");
+        for h in &ans.citations {
+            println!(
+                "  [{}] {} · {}（{}）",
+                h.doc_id,
+                truncate(&h.tool_name, 20),
+                truncate(&h.title, 36),
+                h.kind
+            );
+        }
+        println!("\n用 `toolkit doc show <id>` 看原文。");
+    }
+    if ans.cached {
+        println!("（命中本地缓存，未产生费用）");
+    }
+    Ok(())
 }

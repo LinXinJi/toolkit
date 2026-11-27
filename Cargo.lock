@@ -4060,12 +4060,28 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "009dbb7700f11c55ef83aebbe4c0e9cf1f1ac0844bd8d6f00dc38f302026e13a"
 
 [[package]]
+name = "toolkit-ai"
+version = "0.1.0"
+dependencies = [
+ "blake3",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "thiserror 2.0.21",
+ "toolkit-core",
+ "toolkit-platform",
+ "toolkit-store",
+ "tracing",
+]
+
+[[package]]
 name = "toolkit-cli"
 version = "0.1.0"
 dependencies = [
  "anyhow",
  "clap",
  "serde_json",
+ "toolkit-ai",
  "toolkit-config",
  "toolkit-core",
  "toolkit-discover",

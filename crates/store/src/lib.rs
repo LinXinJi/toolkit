@@ -14,7 +14,7 @@ pub mod writer;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
-use rusqlite::{Connection, OpenFlags};
+use rusqlite::{Connection, OpenFlags, OptionalExtension};
 use toolkit_core::{SearchQuery, Stats, Tool, ToolSummary};
 use toolkit_platform::media::{Journal, MediaProfile};
 use toolkit_platform::portable::DataDir;
@@ -733,5 +733,117 @@ impl Store {
     pub fn search_docs(&self, q: &SearchQuery) -> Result<Vec<DocHit>> {
         let conn = self.readers.get()?;
         repo::search_docs(&conn, q)
+    }
+}
+
+// ── AI 缓存与用量（M4）───────────────────────────────────────────────────
+impl Store {
+    /// 命中缓存就直接返回，避免同输入重复付费
+    pub fn ai_cache_get(&self, input_hash: &str) -> Result<Option<String>> {
+        let conn = self.readers.get()?;
+        Ok(conn
+            .query_row(
+                "SELECT output FROM ai_cache WHERE input_hash=?1",
+                rusqlite::params![input_hash],
+                |r| r.get::<_, String>(0),
+            )
+            .optional()?)
+    }
+
+    pub fn ai_cache_put(
+        &self,
+        input_hash: String,
+        task: String,
+        model: String,
+        output: String,
+        tokens_in: i64,
+        tokens_out: i64,
+    ) -> Result<()> {
+        let now = toolkit_platform::now_ms();
+        self.write_wait(move |conn| {
+            conn.execute(
+                "INSERT INTO ai_cache(input_hash, task, model, output, tokens_in, tokens_out, created_at)
+                 VALUES(?1,?2,?3,?4,?5,?6,?7)
+                 ON CONFLICT(input_hash) DO UPDATE SET output=excluded.output",
+                rusqlite::params![input_hash, task, model, output, tokens_in, tokens_out, now],
+            )?;
+            Ok(())
+        })
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn ai_usage_add(
+        &self,
+        provider: String,
+        model: String,
+        task: String,
+        tokens_in: i64,
+        tokens_out: i64,
+        ok: bool,
+    ) -> Result<()> {
+        let now = toolkit_platform::now_ms();
+        self.write_wait(move |conn| {
+            conn.execute(
+                "INSERT INTO ai_usage(ts, provider, model, task, tokens_in, tokens_out, cost, ok)
+                 VALUES(?1,?2,?3,?4,?5,?6,NULL,?7)",
+                rusqlite::params![now, provider, model, task, tokens_in, tokens_out, ok as i64],
+            )?;
+            Ok(())
+        })
+    }
+
+    /// (调用次数, 输入 token, 输出 token, 缓存条目数)
+    pub fn ai_stats(&self) -> Result<(i64, i64, i64, i64)> {
+        let conn = self.readers.get()?;
+        let calls: i64 = conn.query_row("SELECT count(*) FROM ai_usage", [], |r| r.get(0))?;
+        let tin: i64 = conn.query_row(
+            "SELECT ifnull(sum(tokens_in),0) FROM ai_usage",
+            [],
+            |r| r.get(0),
+        )?;
+        let tout: i64 = conn.query_row(
+            "SELECT ifnull(sum(tokens_out),0) FROM ai_usage",
+            [],
+            |r| r.get(0),
+        )?;
+        let cached: i64 = conn.query_row("SELECT count(*) FROM ai_cache", [], |r| r.get(0))?;
+        Ok((calls, tin, tout, cached))
+    }
+
+    /// 今天的用量（用于预算护栏）
+    pub fn ai_tokens_today(&self) -> Result<i64> {
+        let conn = self.readers.get()?;
+        let now = toolkit_platform::now_ms();
+        let day_start = now - (now % 86_400_000);
+        Ok(conn.query_row(
+            "SELECT ifnull(sum(ifnull(tokens_in,0)+ifnull(tokens_out,0)),0) FROM ai_usage WHERE ts>=?1",
+            rusqlite::params![day_start],
+            |r| r.get(0),
+        )?)
+    }
+}
+
+impl Store {
+    /// 正文文件位置：`data/docs/<doc_id>.txt`
+    pub fn doc_text_path(&self, doc_id: i64) -> PathBuf {
+        self.db_path
+            .parent()
+            .map(|p| p.to_path_buf())
+            .unwrap_or_else(|| PathBuf::from("."))
+            .join("docs")
+            .join(format!("{doc_id}.txt"))
+    }
+
+    pub fn read_doc_text(&self, doc_id: i64) -> Option<String> {
+        std::fs::read_to_string(self.doc_text_path(doc_id)).ok()
+    }
+
+    pub fn write_doc_text(&self, doc_id: i64, text: &str) -> Result<()> {
+        let p = self.doc_text_path(doc_id);
+        if let Some(dir) = p.parent() {
+            std::fs::create_dir_all(dir)?;
+        }
+        std::fs::write(p, text)?;
+        Ok(())
     }
 }

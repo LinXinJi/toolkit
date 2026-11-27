@@ -22,3 +22,4 @@ toolkit-config = { version = "0.1.0", path = "../crates/config" }
 toolkit-probe = { version = "0.1.0", path = "../crates/probe" }
 toolkit-launch = { version = "0.1.0", path = "../crates/launch" }
 toolkit-install = { version = "0.1.0", path = "../crates/install" }
+toolkit-ai = { version = "0.1.0", path = "../crates/ai" }
