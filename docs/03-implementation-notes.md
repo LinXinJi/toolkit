@@ -107,3 +107,43 @@ curl.exe     cli  8.22.0           x64/console  The curl executable   signed:tru
 3. 图标提取（用 `SHGetFileInfo`，写 PNG 到 `data/icons/`）
 4. 冷启 ≤ 500 ms 达标验证（1 万条库）
 
+
+## M1.6 受控导入 + 配置管理（实测）
+
+设计见 `docs/04-guided-add-and-configs.md`。落地后有三条**实测出来的教训**，
+都不是设计阶段能想到的：
+
+### 1. "扫描即入库"必须真的改掉，否则"可控"是假的
+扫描器原来直接写 `tools`。现在写 `review_state='pending'` + `source='scan:<root>'`，
+默认查询过滤 `confirmed`。改动最小的关键决策：**待确认与正式数据同表**，
+只加一列而不是另起一张 staging 表 —— 这样审核队列直接复用 FTS/排序/过滤。
+
+副产品：扫描**再次遇到已确认工具时不会打回 pending**（`UPDATE` 语句不碰 review_state）。
+实测验证过：`wiz/` 里的 demo.exe 已确认，重扫后仍然 confirmed，待确认数为 0。
+
+### 2. 向导第 2 步展示了 PE 事实，却没写进记录（真 bug）
+第一次跑向导，第 7 步预览里 `架构 - / -`、版本 `-`，而第 2 步明明打印了 `x64 / console`。
+原因：`probe` 结果只用于展示，忘了应用回 `Tool`。修法是加 `apply_probe()`，
+**只填空字段、不覆盖用户已改的值**，并在改路径后重新应用一次。
+> 教训：预览页要展示最终记录本身，而不是展示"来源素材"——否则这类断层看不出来。
+
+### 3. 敏感判定只看文件名是漏的
+`settings.json` 文件名不含任何敏感词，但内容里是 `"api_key": "sk-..."`，
+第一次 `config show` 直接明文打出来了。补了两层：
+* 登记时 `sniff_sensitive()` 嗅探前 4KB 内容，命中 `api_key/token/secret/password/...` 就落库标敏感
+* 预览/`diff` 用 `effective_sensitive()` 现场复核，diff 两侧都掩码（避免终端里留明文）
+
+### 配置管理实测行为
+```text
+config show 1     → api_key 那一行变成 ****（已掩码），非敏感行原样保留
+config snapshot 1 → data/configs/<uid>/<config_id>/snap-<ts>-manual.bak
+config diff 1     → --- 快照#2 / +++ 当前，行级 unified diff
+config restore 1 2→ 先自动拍 pre_restore 快照(#3)，再还原；#3 可把这次还原退回去
+```
+约束验证：超过 8MB 拒拍快照、每个 config 只留 20 个快照（实测剪枝生效）、
+目录型配置递归快照/还原、`config candidates` 只读不写库。
+
+### 一个语义上的坑：`count()` ≠ 列表可见条数
+`Store::count()` 是原始行数（含草稿），`stats().total` 只算 confirmed。
+第一次写测试把两者混用，导致"库里有 2 条但列表为空"的误解。
+现在 CLI 明确分成 `已确认 N / 待确认 M` 两个数显示。

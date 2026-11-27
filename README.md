@@ -13,6 +13,7 @@
 |---|---|
 | M0 地基（workspace / DB 迁移 / 便携判定 / 介质自适应 / 单写者 actor / CLI） | ✅ 完成 |
 | M1 索引内核（PE 解析 / 目录扫描 / 增量指纹 / 中文 FTS / DSL） | ✅ 完成 |
+| M1.6 受控导入（审核队列 / 7 步向导 / 配置管理：登记·快照·diff·还原） | ✅ 完成 |
 | M1.5 Tauri GUI（工具型三栏 UI + IPC） | ⬜ 待开始 |
 | M2 发现与启动（注册表 / 开始菜单 / AppX / 启动器） | ⬜ |
 | M2.5 溯源与换机还原 | ⬜ |
@@ -25,7 +26,13 @@
 ```bash
 cargo build --release
 ./target/release/toolkit.exe doctor    # 看数据目录 / 介质判定 / journal 决策
-./target/release/toolkit.exe scan "C:\Program Files"   # 扫描并建立索引（增量）
+./target/release/toolkit.exe add "C:\Tools\7z\7zFM.exe"   # 7 步向导，逐步确认（默认）
+./target/release/toolkit.exe review                        # 审核扫描产生的草稿
+./target/release/toolkit.exe config list                   # 看登记的配置文件
+./target/release/toolkit.exe config snapshot <id>          # 拍快照
+./target/release/toolkit.exe config diff <id>               # 最近快照 → 当前
+./target/release/toolkit.exe config restore <id> <snap>     # 还原（还原前自动备份）
+./target/release/toolkit.exe scan "C:\Program Files"   # 扫描（结果进待确认队列）
 ./target/release/toolkit.exe scan "C:\Windows" --dry-run  # 只统计不写库
 ./target/release/toolkit.exe demo -c 50000   # 生成 5 万条假数据做写入性能验证
 ./target/release/toolkit.exe search 解压
@@ -60,7 +67,7 @@ data/
 ## 测试
 
 ```bash
-cargo test          # 54 个测试：分词/DSL/便携判定/介质/迁移/写入/检索/并发/备份/PE解析/扫描
+cargo test          # 62 个测试：分词/DSL/便携/介质/迁移/写入/检索/并发/备份/PE解析/扫描/配置快照
 ```
 
 ## 结构
@@ -71,5 +78,6 @@ crates/core       领域模型 + 中文 bigram 分词 + 检索 DSL（不依赖 t
 crates/probe      PE 头解析 + VS_VERSIONINFO 读取（只读必要字节）
 crates/store      SQLite：迁移 / 单写者 actor / 读连接池 / FTS / 仓储
 crates/discover   目录扫描器 + 增量指纹（walk → probe → store 三段流水线）
-cli               toolkit 命令行
+crates/config     配置文件管理：登记/快照/diff/还原/敏感掩码/候选探测
+cli               toolkit 命令行（main + wizard 向导/审核 + configcmd）
 ```

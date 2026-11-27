@@ -7,7 +7,10 @@ pub mod model;
 pub mod query;
 pub mod text;
 
-pub use model::{LaunchSpec, ShellKind, Stats, Tool, ToolKind, ToolStatus, ToolSummary};
+pub use model::{
+    ConfigFile, ConfigKind, ConfigSnapshot, LaunchSpec, ReviewState, ShellKind, SnapshotReason,
+    Stats, Tool, ToolKind, ToolStatus, ToolSummary,
+};
 pub use query::SearchQuery;
 
 use std::path::Path;
@@ -39,6 +42,60 @@ pub fn uid_from_path(key: &str) -> String {
 pub fn short_hash(s: &str, n: usize) -> String {
     let h = blake3::hash(s.as_bytes());
     h.to_hex()[..n.min(64)].to_string()
+}
+
+/// 路径看起来像"含机密"的配置（docs/04 §5.2）。
+///
+/// 保守策略：宁可比实际多标几个，也不要让 `.env` / `id_rsa` 静默进导出包。
+pub fn looks_secret_path(p: &Path) -> bool {
+    // 1) 高风险的扩展名
+    let ext = p
+        .extension()
+        .map(|e| e.to_string_lossy().to_ascii_lowercase())
+        .unwrap_or_default();
+    if matches!(
+        ext.as_str(),
+        "pem" | "key" | "pfx" | "p12" | "kdbx" | "jks" | "keystore" | "ppk"
+    ) {
+        return true;
+    }
+
+    // 2) 文件名按非字母数字切段，命中敏感词才算（避免 "keyboard.json" 误伤）
+    let name = p
+        .file_stem()
+        .map(|s| s.to_string_lossy().to_ascii_lowercase())
+        .unwrap_or_default();
+    if name.starts_with(".env") || name == "netrc" || name == "id_rsa" || name == "id_ed25519" {
+        return true;
+    }
+    const WORDS: &[&str] = &[
+        "key",
+        "token",
+        "secret",
+        "credential",
+        "credentials",
+        "password",
+        "passwd",
+        "auth",
+        "apikey",
+        "private",
+        "session",
+        "license",
+    ];
+    for seg in name.split(|c: char| !c.is_ascii_alphanumeric()) {
+        if !seg.is_empty() && WORDS.contains(&seg) {
+            return true;
+        }
+    }
+
+    // 3) 家目录里的敏感配置目录
+    for part in p.components() {
+        let s = part.as_os_str().to_string_lossy().to_ascii_lowercase();
+        if matches!(s.as_str(), ".ssh" | ".aws" | ".gnupg" | ".kube" | "gcloud") {
+            return true;
+        }
+    }
+    false
 }
 
 /// 使用度评分：频率 + 新近度衰减。列表默认排序用它。
@@ -76,6 +133,19 @@ mod tests {
         let b = uid_from_path(&path_key(Path::new("c:/a/B.EXE")));
         assert_eq!(a, b);
         assert_eq!(a.len(), 16);
+    }
+
+    #[test]
+    fn secret_path_detection() {
+        assert!(looks_secret_path(Path::new("C:/u/.ssh/id_rsa")));
+        assert!(looks_secret_path(Path::new("C:/app/.env.local")));
+        assert!(looks_secret_path(Path::new("C:/app/config/api_key.json")));
+        assert!(looks_secret_path(Path::new("C:/app/token.yaml")));
+        assert!(looks_secret_path(Path::new("C:/app/server.pem")));
+        // 不该误伤
+        assert!(!looks_secret_path(Path::new("C:/app/keyboard.json")));
+        assert!(!looks_secret_path(Path::new("C:/app/settings.json")));
+        assert!(!looks_secret_path(Path::new("C:/app/monkey.ini")));
     }
 
     #[test]

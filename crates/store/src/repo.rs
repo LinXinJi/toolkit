@@ -6,7 +6,10 @@
 
 use rusqlite::{params, Connection, OptionalExtension, Row};
 
-use toolkit_core::model::{LaunchSpec, Tool, ToolKind, ToolStatus, ToolSummary};
+use toolkit_core::model::{
+    ConfigFile, ConfigKind, ConfigSnapshot, LaunchSpec, ReviewState, SnapshotReason, Tool,
+    ToolKind, ToolStatus, ToolSummary,
+};
 use toolkit_core::text::{index_tokens, match_expr, query_tokens};
 use toolkit_core::{SearchQuery, Stats};
 
@@ -18,7 +21,8 @@ t.id, t.uid, t.name, t.kind, t.path, t.path_key, t.root_id, t.rel_path, t.launch
 t.version, t.version_raw, t.version_src, t.arch, t.subsystem, t.vendor, t.category_id, \
 t.desc_short, t.desc_long, t.desc_src, t.status, t.size_bytes, t.mtime, t.head_hash, \
 t.icon_key, t.favorite, t.is_portable, t.use_score, t.first_seen, t.last_seen, \
-t.last_launched, t.launch_count, t.extra";
+t.last_launched, t.launch_count, t.extra, \
+t.review_state, t.source, t.reviewed_at, t.review_note";
 
 pub const SUMMARY_COLS: &str = "\
 t.id, t.name, t.kind, t.version, t.path, t.desc_short, t.icon_key, t.favorite, \
@@ -29,9 +33,9 @@ INSERT INTO tools (uid, name, kind, path, path_key, root_id, rel_path, launch_sp
   version, version_raw, version_src, arch, subsystem, vendor, category_id,
   desc_short, desc_long, desc_src, status, size_bytes, mtime, head_hash,
   icon_key, favorite, is_portable, use_score, first_seen, last_seen,
-  last_launched, launch_count, extra)
+  last_launched, launch_count, extra, review_state, source, reviewed_at)
 VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,?18,?19,?20,?21,?22,
-  ?23,?24,?25,?26,?27,?28,?29,?30,?31)";
+  ?23,?24,?25,?26,?27,?28,?29,?30,?31,?32,?33,?34)";
 
 const UPDATE_SQL: &str = "\
 UPDATE tools SET
@@ -120,6 +124,9 @@ pub fn upsert_tool(conn: &Connection, t: &Tool) -> Result<i64> {
                 t.last_launched,
                 t.launch_count,
                 extra,
+                t.review_state.as_str(),
+                t.source,
+                t.reviewed_at,
             ])?;
             conn.last_insert_rowid()
         }
@@ -313,13 +320,24 @@ pub fn list_by_status(conn: &Connection, root_id: Option<i64>, limit: usize) -> 
 }
 
 pub fn stats(conn: &Connection) -> Result<Stats> {
-    let total = count(conn)?;
-    let favorites: i64 = conn.query_row("SELECT count(*) FROM tools WHERE favorite=1", [], |r| {
-        r.get(0)
-    })?;
-    let missing: i64 = conn.query_row("SELECT count(*) FROM tools WHERE status<>'ok'", [], |r| {
-        r.get(0)
-    })?;
+    let total: i64 = conn.query_row(
+        "SELECT count(*) FROM tools WHERE review_state='confirmed'",
+        [],
+        |r| r.get(0),
+    )?;
+    let pending: i64 = conn.query_row(
+        "SELECT count(*) FROM tools WHERE review_state='pending'",
+        [],
+        |r| r.get(0),
+    )?;
+    let favorites: i64 =
+        conn.query_row("SELECT count(*) FROM tools WHERE favorite=1", [], |r| {
+            r.get(0)
+        })?;
+    let missing: i64 =
+        conn.query_row("SELECT count(*) FROM tools WHERE status<>'ok'", [], |r| {
+            r.get(0)
+        })?;
     let launches: i64 = conn.query_row("SELECT count(*) FROM launches", [], |r| r.get(0))?;
 
     let mut by_kind = std::collections::BTreeMap::new();
@@ -332,6 +350,7 @@ pub fn stats(conn: &Connection) -> Result<Stats> {
 
     Ok(Stats {
         total,
+        pending,
         favorites,
         missing,
         launches,
@@ -376,6 +395,11 @@ pub fn search(conn: &Connection, q: &SearchQuery) -> Result<Vec<ToolSummary>> {
     }
     if q.favorite_only {
         conds.push("t.favorite = 1".to_string());
+    }
+    // 默认只看已确认：草稿必须经过审核队列才会出现在正常列表里
+    if let Some(rs) = q.review.as_str() {
+        conds.push("t.review_state = ?".to_string());
+        vals.push(rusqlite::types::Value::Text(rs.to_string()));
     }
     for tag in &q.tags {
         conds.push(
@@ -429,6 +453,232 @@ pub fn search(conn: &Connection, q: &SearchQuery) -> Result<Vec<ToolSummary>> {
     Ok(out)
 }
 
+// ── 审核队列（docs/04 §2）─────────────────────────────────────────────────
+
+pub fn list_pending(conn: &Connection, limit: usize) -> Result<Vec<Tool>> {
+    let sql = format!(
+        "SELECT {TOOL_COLS} FROM tools t WHERE t.review_state='pending' \
+         ORDER BY t.source, t.name LIMIT ?1"
+    );
+    let mut stmt = conn.prepare(&sql)?;
+    let rows = stmt.query_map(params![limit.max(1) as i64], map_tool)?;
+    let mut out = Vec::new();
+    for r in rows {
+        out.push(r?);
+    }
+    Ok(out)
+}
+
+pub fn count_review(conn: &Connection, state: ReviewState) -> Result<i64> {
+    Ok(conn.query_row(
+        "SELECT count(*) FROM tools WHERE review_state=?1",
+        params![state.as_str()],
+        |r| r.get(0),
+    )?)
+}
+
+pub fn set_review_state(
+    conn: &Connection,
+    ids: &[i64],
+    state: ReviewState,
+    note: Option<&str>,
+    ts: i64,
+) -> Result<usize> {
+    let mut n = 0;
+    let mut stmt = conn.prepare_cached(
+        "UPDATE tools SET review_state=?2, reviewed_at=?3, review_note=coalesce(?4, review_note) \
+         WHERE id=?1",
+    )?;
+    for id in ids {
+        n += stmt.execute(params![id, state.as_str(), ts, note])?;
+    }
+    Ok(n)
+}
+
+// ── 配置文件（docs/04 §5）────────────────────────────────────────────────
+
+const CONFIG_COLS: &str = "\
+id, tool_id, path, path_key, kind, label, fmt, sensitive, auto_snapshot, exists_flag, \
+size_bytes, mtime, sha256, added_at, last_seen";
+
+pub fn insert_config(conn: &Connection, c: &ConfigFile) -> Result<i64> {
+    conn.prepare_cached(
+        "INSERT INTO tool_configs(tool_id, path, path_key, kind, label, fmt, sensitive,
+           auto_snapshot, exists_flag, size_bytes, mtime, sha256, added_at, last_seen)
+         VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14)
+         ON CONFLICT(tool_id, path_key) DO UPDATE SET
+           label=coalesce(excluded.label, label), fmt=excluded.fmt,
+           sensitive=excluded.sensitive, auto_snapshot=excluded.auto_snapshot,
+           exists_flag=excluded.exists_flag, size_bytes=excluded.size_bytes,
+           mtime=excluded.mtime, sha256=coalesce(excluded.sha256, sha256)",
+    )?
+    .execute(params![
+        c.tool_id,
+        c.path,
+        c.path_key,
+        c.kind.as_str(),
+        c.label,
+        c.fmt,
+        c.sensitive as i64,
+        c.auto_snapshot as i64,
+        c.exists as i64,
+        c.size_bytes,
+        c.mtime,
+        c.sha256,
+        c.added_at,
+        c.last_seen,
+    ])?;
+    // upsert 之后按 (tool_id, path_key) 取回真实 id
+    Ok(conn.query_row(
+        "SELECT id FROM tool_configs WHERE tool_id=?1 AND path_key=?2",
+        params![c.tool_id, c.path_key],
+        |r| r.get(0),
+    )?)
+}
+
+pub fn get_config(conn: &Connection, id: i64) -> Result<Option<ConfigFile>> {
+    let sql = format!("SELECT {CONFIG_COLS} FROM tool_configs WHERE id=?1");
+    Ok(conn.query_row(&sql, params![id], map_config).optional()?)
+}
+
+pub fn list_configs(conn: &Connection, tool_id: i64) -> Result<Vec<ConfigFile>> {
+    let sql = format!("SELECT {CONFIG_COLS} FROM tool_configs WHERE tool_id=?1 ORDER BY id");
+    let mut stmt = conn.prepare(&sql)?;
+    let rows = stmt.query_map(params![tool_id], map_config)?;
+    let mut out = Vec::new();
+    for r in rows {
+        out.push(r?);
+    }
+    Ok(out)
+}
+
+pub fn find_config_by_path(conn: &Connection, path_key: &str) -> Result<Option<ConfigFile>> {
+    let sql = format!("SELECT {CONFIG_COLS} FROM tool_configs WHERE path_key=?1");
+    Ok(conn
+        .query_row(&sql, params![path_key], map_config)
+        .optional()?)
+}
+
+pub fn touch_config(
+    conn: &Connection,
+    id: i64,
+    exists: bool,
+    size: Option<i64>,
+    mtime: Option<i64>,
+    sha256: Option<&str>,
+) -> Result<()> {
+    conn.execute(
+        "UPDATE tool_configs SET exists_flag=?2, size_bytes=?3, mtime=?4, \
+         sha256=coalesce(?5, sha256), last_seen=?6 WHERE id=?1",
+        params![
+            id,
+            exists as i64,
+            size,
+            mtime,
+            sha256,
+            toolkit_platform::now_ms()
+        ],
+    )?;
+    Ok(())
+}
+
+pub fn insert_snapshot(conn: &Connection, s: &ConfigSnapshot) -> Result<i64> {
+    conn.execute(
+        "INSERT INTO config_snapshots(config_id, tool_id, taken_at, reason, rel_path, bytes, sha256, note)
+         VALUES (?1,?2,?3,?4,?5,?6,?7,?8)",
+        params![
+            s.config_id,
+            s.tool_id,
+            s.taken_at,
+            s.reason.as_str(),
+            s.rel_path,
+            s.bytes,
+            s.sha256,
+            s.note
+        ],
+    )?;
+    Ok(conn.last_insert_rowid())
+}
+
+pub fn list_snapshots(conn: &Connection, config_id: i64) -> Result<Vec<ConfigSnapshot>> {
+    let mut stmt = conn.prepare(
+        "SELECT id, config_id, tool_id, taken_at, reason, rel_path, bytes, sha256, note \
+         FROM config_snapshots WHERE config_id=?1 ORDER BY taken_at DESC, id DESC",
+    )?;
+    let rows = stmt.query_map(params![config_id], map_snapshot)?;
+    let mut out = Vec::new();
+    for r in rows {
+        out.push(r?);
+    }
+    Ok(out)
+}
+
+pub fn get_snapshot(conn: &Connection, id: i64) -> Result<Option<ConfigSnapshot>> {
+    Ok(conn
+        .query_row(
+            "SELECT id, config_id, tool_id, taken_at, reason, rel_path, bytes, sha256, note \
+             FROM config_snapshots WHERE id=?1",
+            params![id],
+            map_snapshot,
+        )
+        .optional()?)
+}
+
+/// 保留最近 `keep` 个快照，返回被淘汰的记录（调用方负责删文件）
+pub fn prune_snapshots(
+    conn: &Connection,
+    config_id: i64,
+    keep: usize,
+) -> Result<Vec<ConfigSnapshot>> {
+    let all = list_snapshots(conn, config_id)?;
+    if all.len() <= keep {
+        return Ok(Vec::new());
+    }
+    let doomed: Vec<ConfigSnapshot> = all.into_iter().skip(keep).collect();
+    for s in &doomed {
+        if let Some(id) = s.id {
+            conn.execute("DELETE FROM config_snapshots WHERE id=?1", params![id])?;
+        }
+    }
+    Ok(doomed)
+}
+
+fn map_config(row: &Row<'_>) -> rusqlite::Result<ConfigFile> {
+    let kind: String = row.get(4)?;
+    Ok(ConfigFile {
+        id: Some(row.get(0)?),
+        tool_id: row.get(1)?,
+        path: row.get(2)?,
+        path_key: row.get(3)?,
+        kind: ConfigKind::parse(&kind),
+        label: row.get(5)?,
+        fmt: row.get(6)?,
+        sensitive: row.get::<_, i64>(7)? != 0,
+        auto_snapshot: row.get::<_, i64>(8)? != 0,
+        exists: row.get::<_, i64>(9)? != 0,
+        size_bytes: row.get(10)?,
+        mtime: row.get(11)?,
+        sha256: row.get(12)?,
+        added_at: row.get(13)?,
+        last_seen: row.get(14)?,
+    })
+}
+
+fn map_snapshot(row: &Row<'_>) -> rusqlite::Result<ConfigSnapshot> {
+    let reason: String = row.get(4)?;
+    Ok(ConfigSnapshot {
+        id: Some(row.get(0)?),
+        config_id: row.get(1)?,
+        tool_id: row.get(2)?,
+        taken_at: row.get(3)?,
+        reason: SnapshotReason::parse(&reason),
+        rel_path: row.get(5)?,
+        bytes: row.get(6)?,
+        sha256: row.get(7)?,
+        note: row.get(8)?,
+    })
+}
+
 fn map_tool(row: &Row<'_>) -> rusqlite::Result<Tool> {
     let launch_spec_json: String = row.get(8)?;
     let kind: String = row.get(3)?;
@@ -474,6 +724,13 @@ fn map_tool(row: &Row<'_>) -> rusqlite::Result<Tool> {
         last_launched: row.get(29)?,
         launch_count: row.get(30)?,
         extra: extra_json.and_then(|j| serde_json::from_str(&j).ok()),
+        review_state: {
+            let rs: String = row.get(32)?;
+            ReviewState::parse(&rs)
+        },
+        source: row.get(33)?,
+        reviewed_at: row.get(34)?,
+        review_note: row.get(35)?,
     })
 }
 

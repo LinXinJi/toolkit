@@ -5,6 +5,9 @@
 
 use std::path::PathBuf;
 
+mod configcmd;
+mod wizard;
+
 use anyhow::{Context, Result};
 use clap::{Parser, Subcommand};
 use toolkit_core::model::Tool;
@@ -53,6 +56,23 @@ enum Cmd {
         /// 一句话描述
         #[arg(long)]
         desc: Option<String>,
+        /// 跳过向导，直接按参数写入（明确知道自己在做什么时用）
+        #[arg(long)]
+        yes: bool,
+    },
+    /// 审核扫描/AI 产生的待确认草稿
+    Review {
+        /// 只看某个来源，例如 "scan:C:\Windows"
+        #[arg(long)]
+        source: Option<String>,
+        /// 全部确认（不逐条交互）
+        #[arg(long)]
+        accept_all: bool,
+    },
+    /// 配置文件管理（登记/快照/预览/diff/还原）
+    Config {
+        #[command(subcommand)]
+        action: configcmd::ConfigAction,
     },
     /// 列出工具（按常用度排序）
     List {
@@ -117,7 +137,17 @@ fn main() -> Result<()> {
             name,
             version,
             desc,
-        } => add(&store, path, name, version, desc),
+            yes,
+        } => {
+            if yes {
+                add(&store, path, name, version, desc)
+            } else {
+                // 默认走向导：每步可见、完全可控（docs/04）
+                wizard::add_wizard(&store, path, name)
+            }
+        }
+        Cmd::Review { source, accept_all } => wizard::review(&store, source.as_deref(), accept_all),
+        Cmd::Config { action } => configcmd::run(&store, action),
         Cmd::List { limit } => {
             let q = SearchQuery {
                 limit,
@@ -181,7 +211,11 @@ fn doctor(store: &Store, data: &DataDir) -> Result<()> {
     println!("schema     v{}", info.schema_version);
     println!("db_uuid    {}", info.db_uuid);
     println!("只读       {}", if info.writable { "否" } else { "是" });
-    println!("工具数     {}", store.count()?);
+    println!(
+        "工具数     已确认 {} / 待确认 {}",
+        store.count_review(toolkit_core::ReviewState::Confirmed)?,
+        store.count_review(toolkit_core::ReviewState::Pending)?
+    );
     if info.warnings.is_empty() {
         println!("告警       无");
     } else {
@@ -328,7 +362,12 @@ fn scan(
     if dry_run {
         println!("(dry-run：本次未写入数据库)");
     } else {
-        println!("库内共 {} 条工具", store.count()?);
+        let pending = store.count_review(toolkit_core::ReviewState::Pending)?;
+        let confirmed = store.count_review(toolkit_core::ReviewState::Confirmed)?;
+        println!("库内：已确认 {confirmed} 条 / 待确认 {pending} 条");
+        if pending > 0 {
+            println!("草稿不会出现在搜索结果里 —— 用 `toolkit review` 逐条确认。");
+        }
     }
     Ok(())
 }
@@ -338,7 +377,10 @@ fn print_list(hits: &[toolkit_core::model::ToolSummary]) {
         println!("(无结果)");
         return;
     }
-    println!("{:>5}  {:<8} {:<10} {:<28} 路径", "ID", "类型", "版本", "名称");
+    println!(
+        "{:>5}  {:<8} {:<10} {:<28} 路径",
+        "ID", "类型", "版本", "名称"
+    );
     for h in hits {
         println!(
             "{:>5}  {:<8} {:<10} {:<28} {}",

@@ -152,6 +152,7 @@ pub fn scan_path(
     );
 
     let now = toolkit_platform_now();
+    let source_label = format!("scan:{root_display}");
     let depth = match kind {
         RootKind::PathEnv => Some(1),
         RootKind::Dir => opts.max_depth,
@@ -250,6 +251,7 @@ pub fn scan_path(
             probe_batch(
                 &candidates,
                 root_id,
+                &source_label,
                 now,
                 &mut tools,
                 &mut cache_rows,
@@ -263,6 +265,7 @@ pub fn scan_path(
         probe_batch(
             &candidates,
             root_id,
+            &source_label,
             now,
             &mut tools,
             &mut cache_rows,
@@ -289,6 +292,7 @@ pub fn scan_path(
 fn probe_batch(
     candidates: &[Candidate],
     root_id: i64,
+    source: &str,
     now: i64,
     tools: &mut Vec<Tool>,
     cache_rows: &mut Vec<CacheRow>,
@@ -303,7 +307,7 @@ fn probe_batch(
         stats.probed += 1;
         match r {
             Ok(p) => {
-                let (tool, verdict) = build_tool(c, &p, now);
+                let (tool, verdict) = build_tool(c, &p, source, now);
                 if let Some(t) = tool {
                     stats.tools_found += 1;
                     stats.tools_added += 1;
@@ -332,6 +336,7 @@ fn probe_batch(
 fn build_tool(
     c: &Candidate,
     p: &toolkit_probe::ProbeResult,
+    source: &str,
     now: i64,
 ) -> (Option<Tool>, &'static str) {
     let mut t = match Tool::from_path(&c.path, now) {
@@ -342,6 +347,10 @@ fn build_tool(
         }
     };
     t.status = ToolStatus::Ok;
+    // 铁律 A（docs/04）：扫描只能产出草稿，必须经过审核队列才会进入正常列表
+    t.review_state = toolkit_core::model::ReviewState::Pending;
+    t.source = Some(source.to_string());
+    t.reviewed_at = None;
     t.size_bytes = Some(c.size);
     t.mtime = Some(c.mtime);
     t.head_hash = p.head_hash.clone();
@@ -454,10 +463,27 @@ mod tests {
             "应找到 2 个工具，跳过 node_modules: {s1:?}"
         );
         assert_eq!(s1.ignored, 1, "txt 应被忽略");
-        assert_eq!(store.count().unwrap(), 2);
 
-        // console 子系统 → Cli
-        let hits = store.search(&toolkit_core::query::parse("alpha")).unwrap();
+        // 铁律 A：扫描只产生草稿，默认搜索（Confirmed 过滤）查不到
+        assert!(
+            store
+                .search(&toolkit_core::query::parse("alpha"))
+                .unwrap()
+                .is_empty(),
+            "草稿不应出现在正常搜索里"
+        );
+        assert_eq!(store.count().unwrap(), 2, "库里确实有 2 条（草稿）");
+        assert_eq!(
+            store
+                .count_review(toolkit_core::model::ReviewState::Pending)
+                .unwrap(),
+            2
+        );
+
+        // console 子系统 → Cli（草稿里查）
+        let mut q = toolkit_core::query::parse("alpha");
+        q.review = toolkit_core::query::ReviewFilter::Pending;
+        let hits = store.search(&q).unwrap();
         assert_eq!(hits[0].kind, ToolKind::Cli);
 
         // 二次扫描：指纹命中，不该再探测
@@ -470,7 +496,13 @@ mod tests {
         force.force = true;
         let s3 = scan_path(&store, &tools_dir, RootKind::Dir, &force, |_| {}).unwrap();
         assert_eq!(s3.probed, 2);
-        assert_eq!(store.count().unwrap(), 2, "重扫不应重复插入");
+        assert_eq!(
+            store
+                .count_review(toolkit_core::model::ReviewState::Pending)
+                .unwrap(),
+            2,
+            "重扫不应重复插入"
+        );
     }
 
     /// 二次扫描只关心缓存命中，用同一个 store
@@ -486,9 +518,9 @@ mod tests {
         write_fake_pe(&dir.join("x64tool.exe"));
         let store = open_store(&tmp.path().join("data"));
         scan_path(&store, &dir, RootKind::Dir, &ScanOptions::default(), |_| {}).unwrap();
-        let t = &store
-            .search(&toolkit_core::query::parse("x64tool"))
-            .unwrap()[0];
+        let mut q = toolkit_core::query::parse("x64tool");
+        q.review = toolkit_core::query::ReviewFilter::Pending;
+        let t = &store.search(&q).unwrap()[0];
         let full = store.get(t.id).unwrap().unwrap();
         assert_eq!(full.arch.as_deref(), Some("x64"));
         assert_eq!(full.subsystem.as_deref(), Some("console"));
@@ -528,5 +560,12 @@ mod tests {
         let s = scan_path(&store, &dir, RootKind::Dir, &opts, |_| {}).unwrap();
         assert_eq!(s.tools_found, 1);
         assert_eq!(store.count().unwrap(), 0, "dry-run 不应写库");
+        assert_eq!(
+            store
+                .count_review(toolkit_core::model::ReviewState::Pending)
+                .unwrap(),
+            0,
+            "dry-run 连草稿都不该有"
+        );
     }
 }

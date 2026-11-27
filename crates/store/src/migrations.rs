@@ -16,6 +16,11 @@ pub const MIGRATIONS: &[(i64, &str, &str)] = &[
         "0002_provisioning",
         include_str!("../migrations/0002_provisioning.sql"),
     ),
+    (
+        3,
+        "0003_review_and_configs",
+        include_str!("../migrations/0003_review_and_configs.sql"),
+    ),
 ];
 
 pub fn latest_version() -> i64 {

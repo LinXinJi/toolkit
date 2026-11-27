@@ -5,6 +5,37 @@
 
 use crate::model::{ToolKind, ToolStatus};
 
+/// 确认状态过滤（docs/04）：默认只看已确认的
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum ReviewFilter {
+    #[default]
+    Confirmed,
+    Pending,
+    Rejected,
+    All,
+}
+
+impl ReviewFilter {
+    /// None = 不加条件
+    pub fn as_str(self) -> Option<&'static str> {
+        match self {
+            ReviewFilter::Confirmed => Some("confirmed"),
+            ReviewFilter::Pending => Some("pending"),
+            ReviewFilter::Rejected => Some("rejected"),
+            ReviewFilter::All => None,
+        }
+    }
+
+    pub fn parse(s: &str) -> ReviewFilter {
+        match s.to_ascii_lowercase().as_str() {
+            "pending" | "p" => ReviewFilter::Pending,
+            "rejected" | "r" => ReviewFilter::Rejected,
+            "all" | "*" => ReviewFilter::All,
+            _ => ReviewFilter::Confirmed,
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SearchQuery {
     /// 自由词（参与 FTS）
@@ -14,6 +45,8 @@ pub struct SearchQuery {
     pub category: Option<String>,
     pub status: Option<ToolStatus>,
     pub favorite_only: bool,
+    /// 确认状态过滤（默认已确认）
+    pub review: ReviewFilter,
     pub limit: usize,
     pub offset: usize,
 }
@@ -27,6 +60,7 @@ impl Default for SearchQuery {
             category: None,
             status: None,
             favorite_only: false,
+            review: ReviewFilter::Confirmed,
             limit: 100,
             offset: 0,
         }
@@ -70,6 +104,7 @@ pub fn parse(input: &str) -> SearchQuery {
             "kind" | "k" => q.kinds.push(ToolKind::parse(val)),
             "cat" | "category" => q.category = Some(val.to_string()),
             "status" | "st" => q.status = Some(ToolStatus::parse(val)),
+            "review" | "rv" => q.review = ReviewFilter::parse(val),
             "fav" | "favorite" | "星标" => {
                 q.favorite_only = matches!(val, "1" | "true" | "yes" | "y" | "on")
             }

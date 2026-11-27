@@ -80,7 +80,6 @@ pub enum ToolStatus {
     Moved,
     Locked,
 }
-
 impl ToolStatus {
     pub fn as_str(self) -> &'static str {
         match self {
@@ -97,6 +96,37 @@ impl ToolStatus {
             "moved" => ToolStatus::Moved,
             "locked" => ToolStatus::Locked,
             _ => ToolStatus::Ok,
+        }
+    }
+}
+
+/// 确认状态：这是"完全可控"的根基（见 docs/04）
+///
+/// 扫描/AI 只能产出 `Pending`，只有用户点头才变 `Confirmed`。
+/// `Rejected` 是墓碑：保留记录以避免下次扫描又把它塞回队列。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "lowercase")]
+pub enum ReviewState {
+    Pending,
+    #[default]
+    Confirmed,
+    Rejected,
+}
+
+impl ReviewState {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            ReviewState::Pending => "pending",
+            ReviewState::Confirmed => "confirmed",
+            ReviewState::Rejected => "rejected",
+        }
+    }
+
+    pub fn parse(s: &str) -> ReviewState {
+        match s {
+            "pending" => ReviewState::Pending,
+            "rejected" => ReviewState::Rejected,
+            _ => ReviewState::Confirmed,
         }
     }
 }
@@ -179,6 +209,12 @@ pub struct Tool {
     pub last_launched: Option<i64>,
     pub launch_count: i64,
     pub extra: Option<serde_json::Value>,
+    /// 确认状态（pending 只能在审核队列里看到）
+    pub review_state: ReviewState,
+    /// 来源：scan:<root> / manual / import / ai
+    pub source: Option<String>,
+    pub reviewed_at: Option<i64>,
+    pub review_note: Option<String>,
 }
 
 impl Tool {
@@ -243,6 +279,11 @@ impl Tool {
             last_launched: None,
             launch_count: 0,
             extra: None,
+            // 手写/向导添加的工具天生就是用户亲自确认过的
+            review_state: ReviewState::Confirmed,
+            source: Some("manual".to_string()),
+            reviewed_at: Some(now),
+            review_note: None,
         })
     }
 }
@@ -266,8 +307,168 @@ pub struct ToolSummary {
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct Stats {
     pub total: i64,
+    /// 待确认草稿数（默认不参与 total/列表）
+    pub pending: i64,
     pub favorites: i64,
     pub missing: i64,
     pub launches: i64,
     pub by_kind: BTreeMap<String, i64>,
+}
+
+// ── 配置文件管理（docs/04 §5）─────────────────────────────────────────────
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "lowercase")]
+pub enum ConfigKind {
+    #[default]
+    File,
+    Dir,
+}
+
+impl ConfigKind {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            ConfigKind::File => "file",
+            ConfigKind::Dir => "dir",
+        }
+    }
+    pub fn parse(s: &str) -> ConfigKind {
+        match s {
+            "dir" => ConfigKind::Dir,
+            _ => ConfigKind::File,
+        }
+    }
+}
+
+impl ConfigKind {
+    /// 按路径判断：目录型配置（如整个 %APPDATA%\Foo）
+    pub fn detect(p: &std::path::Path) -> ConfigKind {
+        if p.is_dir() {
+            ConfigKind::Dir
+        } else {
+            ConfigKind::File
+        }
+    }
+}
+
+/// 一个工具的一个配置文件/目录登记
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ConfigFile {
+    pub id: Option<i64>,
+    pub tool_id: i64,
+    pub path: String,
+    pub path_key: String,
+    pub kind: ConfigKind,
+    pub label: Option<String>,
+    pub fmt: Option<String>,
+    pub sensitive: bool,
+    pub auto_snapshot: bool,
+    pub exists: bool,
+    pub size_bytes: Option<i64>,
+    pub mtime: Option<i64>,
+    pub sha256: Option<String>,
+    pub added_at: i64,
+    pub last_seen: Option<i64>,
+}
+
+impl ConfigFile {
+    pub fn new(tool_id: i64, path: &std::path::Path, now: i64) -> ConfigFile {
+        let meta = std::fs::metadata(path).ok();
+        ConfigFile {
+            id: None,
+            tool_id,
+            path: path.display().to_string(),
+            path_key: crate::path_key(path),
+            kind: ConfigKind::detect(path),
+            label: None,
+            fmt: guess_format(path),
+            sensitive: crate::looks_secret_path(path),
+            auto_snapshot: true,
+            exists: meta.is_some(),
+            size_bytes: meta.as_ref().map(|m| m.len() as i64),
+            mtime: meta
+                .as_ref()
+                .and_then(|m| m.modified().ok())
+                .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+                .map(|d| d.as_millis() as i64),
+            sha256: None,
+            added_at: now,
+            last_seen: None,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SnapshotReason {
+    Manual,
+    PreEdit,
+    PreRestore,
+    Auto,
+}
+
+impl SnapshotReason {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            SnapshotReason::Manual => "manual",
+            SnapshotReason::PreEdit => "pre_edit",
+            SnapshotReason::PreRestore => "pre_restore",
+            SnapshotReason::Auto => "auto",
+        }
+    }
+    pub fn parse(s: &str) -> SnapshotReason {
+        match s {
+            "pre_edit" => SnapshotReason::PreEdit,
+            "pre_restore" => SnapshotReason::PreRestore,
+            "auto" => SnapshotReason::Auto,
+            _ => SnapshotReason::Manual,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ConfigSnapshot {
+    pub id: Option<i64>,
+    pub config_id: i64,
+    pub tool_id: i64,
+    pub taken_at: i64,
+    pub reason: SnapshotReason,
+    /// 相对 data/ 的路径
+    pub rel_path: String,
+    pub bytes: Option<i64>,
+    pub sha256: Option<String>,
+    pub note: Option<String>,
+}
+
+/// 按后缀猜配置格式（只用于展示/语法高亮，不影响存储）
+pub fn guess_format(p: &std::path::Path) -> Option<String> {
+    let ext = p
+        .extension()
+        .map(|e| e.to_string_lossy().to_ascii_lowercase())
+        .unwrap_or_default();
+    let fmt = match ext.as_str() {
+        "json" | "jsonc" => "json",
+        "yaml" | "yml" => "yaml",
+        "toml" => "toml",
+        "ini" | "cfg" | "conf" | "properties" => "ini",
+        "xml" | "plist" => "xml",
+        "env" => "env",
+        "sh" | "ps1" | "bat" | "cmd" => "script",
+        "" => return None,
+        _ => "text",
+    };
+    Some(fmt.to_string())
+}
+
+#[cfg(test)]
+mod config_tests {
+    use super::*;
+
+    #[test]
+    fn format_guess() {
+        use std::path::Path;
+        assert_eq!(guess_format(Path::new("a/b.json")).as_deref(), Some("json"));
+        assert_eq!(guess_format(Path::new("x.yaml")).as_deref(), Some("yaml"));
+        assert_eq!(guess_format(Path::new("gitconfig")).as_deref(), None);
+    }
 }

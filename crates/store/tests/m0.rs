@@ -207,7 +207,7 @@ fn media_decision_persisted_in_meta() {
         );
         let info = store.info().unwrap();
         assert!(!info.db_uuid.is_empty(), "首次打开必须生成 db_uuid");
-        assert_eq!(info.schema_version, "2");
+        assert_eq!(info.schema_version, "3", "迁移版本应跟随 MIGRATIONS");
         assert_eq!(info.page_size, 8192);
         eprintln!("介质: {} | journal={}", info.media, info.journal);
     }

@@ -465,3 +465,91 @@ fn query_meta(conn: &Connection, key: &str) -> Result<Option<String>> {
         )
         .optional()?)
 }
+
+// ── 受控导入：审核队列 + 配置文件（docs/04）────────────────────────────────
+impl Store {
+    pub fn list_pending(&self, limit: usize) -> Result<Vec<Tool>> {
+        let conn = self.readers.get()?;
+        repo::list_pending(&conn, limit)
+    }
+
+    pub fn count_review(&self, state: toolkit_core::ReviewState) -> Result<i64> {
+        let conn = self.readers.get()?;
+        repo::count_review(&conn, state)
+    }
+
+    /// 批量改确认状态。`Rejected` 是墓碑，扫描不会把它塞回队列。
+    pub fn set_review(
+        &self,
+        ids: Vec<i64>,
+        state: toolkit_core::ReviewState,
+        note: Option<String>,
+    ) -> Result<usize> {
+        let now = toolkit_platform::now_ms();
+        self.write_wait(move |conn| repo::set_review_state(conn, &ids, state, note.as_deref(), now))
+    }
+
+    // ── 配置文件 ─────────────────────────────────────────────────────
+    pub fn add_config(&self, cfg: toolkit_core::ConfigFile) -> Result<i64> {
+        self.write_wait(move |conn| repo::insert_config(conn, &cfg))
+    }
+
+    pub fn list_configs(&self, tool_id: i64) -> Result<Vec<toolkit_core::ConfigFile>> {
+        let conn = self.readers.get()?;
+        repo::list_configs(&conn, tool_id)
+    }
+
+    pub fn get_config(&self, id: i64) -> Result<Option<toolkit_core::ConfigFile>> {
+        let conn = self.readers.get()?;
+        repo::get_config(&conn, id)
+    }
+
+    pub fn find_config_by_path(&self, path_key: &str) -> Result<Option<toolkit_core::ConfigFile>> {
+        let conn = self.readers.get()?;
+        repo::find_config_by_path(&conn, path_key)
+    }
+
+    pub fn touch_config(
+        &self,
+        id: i64,
+        exists: bool,
+        size: Option<i64>,
+        mtime: Option<i64>,
+        hash: Option<String>,
+    ) -> Result<()> {
+        self.write_wait(move |conn| {
+            repo::touch_config(conn, id, exists, size, mtime, hash.as_deref())
+        })
+    }
+
+    pub fn insert_snapshot(&self, snap: toolkit_core::ConfigSnapshot) -> Result<i64> {
+        self.write_wait(move |conn| repo::insert_snapshot(conn, &snap))
+    }
+
+    pub fn list_snapshots(&self, config_id: i64) -> Result<Vec<toolkit_core::ConfigSnapshot>> {
+        let conn = self.readers.get()?;
+        repo::list_snapshots(&conn, config_id)
+    }
+
+    pub fn get_snapshot(&self, id: i64) -> Result<Option<toolkit_core::ConfigSnapshot>> {
+        let conn = self.readers.get()?;
+        repo::get_snapshot(&conn, id)
+    }
+
+    pub fn prune_snapshots(
+        &self,
+        config_id: i64,
+        keep: usize,
+    ) -> Result<Vec<toolkit_core::ConfigSnapshot>> {
+        self.write_wait(move |conn| repo::prune_snapshots(conn, config_id, keep))
+    }
+
+    /// data 根目录（图标/快照/pkgs 的父目录）
+    pub fn data_root(&self) -> Result<PathBuf> {
+        Ok(self
+            .db_path
+            .parent()
+            .map(|p| p.to_path_buf())
+            .unwrap_or_else(|| PathBuf::from(".")))
+    }
+}
