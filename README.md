@@ -6,6 +6,8 @@
 - 方案：[docs/01-plan.md](docs/01-plan.md)
 - 换机还原：[docs/02-restore-and-provisioning.md](docs/02-restore-and-provisioning.md)
 - 实现笔记与实测基线：[docs/03-implementation-notes.md](docs/03-implementation-notes.md)
+- **验收清单**：[docs/05-acceptance.md](docs/05-acceptance.md)
+- 受控导入与配置管理设计：[docs/04-guided-add-and-configs.md](docs/04-guided-add-and-configs.md)
 
 ## 当前进度
 
@@ -64,11 +66,18 @@ data/
 
 `journal_mode` 按介质自动决定并留痕在 `meta`（NTFS 本地盘 → WAL；FAT32/exFAT/可移动/网络盘 → TRUNCATE + FULL）。
 
-## 测试
+## 测试与验收
 
 ```bash
-cargo test          # 62 个测试：分词/DSL/便携/介质/迁移/写入/检索/并发/备份/PE解析/扫描/配置快照
+cargo test          # 62 个单元/集成测试
 ```
+
+```powershell
+# 26 项自动冒烟（不碰你的真实数据，只在 target\acceptance 下操作）
+powershell -ExecutionPolicy Bypass -File scripts\smoke.ps1
+```
+
+手工验收步骤见 [docs/05-acceptance.md](docs/05-acceptance.md)。
 
 ## 结构
 

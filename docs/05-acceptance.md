@@ -1,0 +1,169 @@
+# 验收清单（M0 + M1 + M1.6）
+
+> 两部分：**自动冒烟**（26 项，30 秒）+ **手工验收**（需要你动手，覆盖自动脚本测不了的东西）。
+> 全程只在 `target\acceptance\` 下操作，不碰你的真实数据。
+
+---
+
+## 0. 准备
+
+```powershell
+cd F:\toolkit
+cargo build --release      # 约 30~60 秒，产物 target\release\toolkit.exe（约 3.8 MB）
+```
+
+---
+
+## 1. 自动冒烟（26 项）
+
+```powershell
+powershell -ExecutionPolicy Bypass -File scripts\smoke.ps1
+```
+
+预期最后三行：
+
+```
+通过 26 项，失败 0 项
+临时数据目录：F:\toolkit\target\acceptance\data
+冒烟验收通过。手工交互部分见 docs/05-acceptance.md
+```
+
+它覆盖：便携/介质判定、schema 版本、写入与重启持久化、中文 2 字检索、DSL 过滤、
+扫描只产草稿、审核通过后可搜、配置登记/掩码/快照/diff/还原、备份、向导取消不落库。
+
+> 想自己翻库和快照目录：`scripts\smoke.ps1 -Keep`，然后去
+> `target\acceptance\data\` 看 `toolkit.db`、`configs\`、`backup\`。
+
+---
+
+## 2. 手工验收
+
+### 2.1 可移植（便携承诺）
+
+```powershell
+# 造一个"U 盘"目录，把 exe 拷进去直接跑
+mkdir F:\fakeusb; copy target\release\toolkit.exe F:\fakeusb\
+F:\fakeusb\toolkit.exe doctor
+```
+
+逐项确认：
+
+- [ ] `数据目录` 指向 **`F:\fakeusb\data`**（不是 C 盘用户目录）
+- [ ] `模式  portable（exe 目录可写）` —— 括号里是判定原因
+- [ ] `介质 fs=NTFS drive=fixed journal=WAL`
+- [ ] 再运行一次 `add`/`scan` 后，`F:\fakeusb\data\toolkit.db` 存在且变大
+- [ ] **把整个 `F:\fakeusb` 改名为 `F:\fakeusb2` 再跑** → 数据还在（数据跟着 exe 走）
+- [ ] 全程没有在 `%LOCALAPPDATA%` 下产生 `Toolkit` 目录（便携承诺：不写用户目录）
+
+> 如果你手上有 U 盘，插上后同样跑一遍：预期 `drive=removable`、**`journal=TRUNCATE`**
+> （可移动介质强制降级，避免拔盘留下 `-shm` 脏状态）。
+
+### 2.2 高性能
+
+```powershell
+$d = 'F:\accept-bench'
+.\target\release\toolkit.exe --data-dir $d demo -c 50000
+.\target\release\toolkit.exe --data-dir $d scan "C:\Windows" --depth 1
+.\target\release\toolkit.exe --data-dir $d scan "C:\Windows" --depth 1   # 增量
+```
+
+- [ ] 5 万条写入 **≤ 10 秒**（参考：6.4 s / 7852 条每秒）
+- [ ] 检索延迟打印出来是 **个位数到 20 毫秒**级
+- [ ] 二次扫描 `跳缓存` 数量接近上次探测数、探测数为 0（增量生效）
+- [ ] 库体积：5 万条约 **50 MB**（`doctor` 里的 `库大小`）
+
+### 2.3 添加工具向导（本次重点，需要你亲自感受）
+
+```powershell
+copy target\release\toolkit.exe F:\wiz\my-tool.exe    # 先造个假工具
+'{"theme":"dark","api_key":"sk-REAL-SECRET-9999"}' | Set-Content F:\wiz\settings.json
+.\target\release\toolkit.exe --data-dir F:\accept-wiz add F:\wiz\my-tool.exe
+```
+
+逐步确认（每步都应看到「值从哪来」，`b` 返回、`q` 取消）：
+
+- [ ] 步骤 1：显示路径、存在状态、大小；若同路径已存在会提示"将继续更新该记录"
+- [ ] 步骤 2：显示 **架构/子系统/头部指纹**，并有一行"依据：这些值直接读自 PE 资源，不是猜的"
+- [ ] 步骤 3：给出"候选 A 文件名 / 候选 B 产品名"两个来源
+- [ ] 步骤 4：结尾打印 **`将执行：...`** 完整命令行（含 shell 前缀）
+- [ ] 步骤 6：列出 `settings.json` 候选，**默认是 n**（不替你决定）
+- [ ] 步骤 7：完整记录预览 + **副作用清单**（tools 几条 / tool_configs 几条 / 快照几个）
+- [ ] 中途按 `q` → 打印"已取消，未写入任何数据"，且 `doctor` 里条数不变
+- [ ] 最后 `y` → 打印写入了什么、快照落在 `data\configs\` 下
+
+**关键判断**：整个过程有没有任何一步"你没看懂就被写进去了"？这是本次重构的唯一目标。
+
+### 2.4 配置管理
+
+```powershell
+.\target\release\toolkit.exe --data-dir F:\accept-wiz config list
+.\target\release\toolkit.exe --data-dir F:\accept-wiz config show 1
+```
+
+- [ ] `show` 里 `api_key` 那行变成 `****（已掩码）`，`theme` 原样可见
+- [ ] `config show 1 --raw` 才显示明文（明确知情才看）
+
+```powershell
+.\target\release\toolkit.exe --data-dir F:\accept-wiz config snapshot 1 --note 基线
+# 手改 F:\wiz\settings.json 把 dark 改成 light
+.\target\release\toolkit.exe --data-dir F:\accept-wiz config diff 1
+.\target\release\toolkit.exe --data-dir F:\accept-wiz config restore 1 <快照号>
+```
+
+- [ ] `diff` 显示 `--- 快照#N / +++ 当前`，含 `- dark` / `+ light`，且**不出现明文密钥**
+- [ ] `restore` 打印"还原前的状态已备份为 快照#M"，文件确实回到 `dark`
+- [ ] 用 `快照#M` 再还原一次 → 又能回到 `light`（往返可逆）
+
+### 2.5 审核队列（控制权）
+
+```powershell
+.\target\release\toolkit.exe --data-dir F:\accept-scan scan "C:\Program Files" --depth 2
+.\target\release\toolkit.exe --data-dir F:\accept-scan search 任意词
+.\target\release\toolkit.exe --data-dir F:\accept-scan review
+```
+
+- [ ] 扫描结尾打印 `库内：已确认 X 条 / 待确认 Y 条`，并提示草稿不会出现在搜索里
+- [ ] `search` **看不到**刚才扫出来的东西
+- [ ] `review` 逐条卡片显示 版本/架构/描述/来源，按键 `a/r/s/e/A/R/q` 都能生效
+- [ ] 按 `a` 确认后再 `search` → 能看到了
+- [ ] 对某条按 `r` 拒绝，然后**重扫同一目录** → 它不会再回到待确认队列（墓碑生效）
+
+---
+
+## 3. 明确不在本次验收范围
+
+| 项 | 状态 | 说明 |
+|---|---|---|
+| AI 辅助（DeepSeek） | 未实现 | M4 才接；数据层只留了 `ai_cache`/`ai_usage` 表 |
+| 换机还原安装 | 未实现 | M2.5；表结构已就绪（`install_sources`/`restore_runs`） |
+| GUI 界面 | 未实现 | 目前只有 CLI；Tauri 壳在 M1.5 |
+| 图标提取 | 未实现 | `icon_key` 字段留着，M1.5 一起做 |
+| WindowsApps 目录 | 部分跳过 | 系统权限原因读不到，报"失败 N 个文件"属正常 |
+| 注册表 / 开始菜单自动发现 | 未实现 | M2 |
+
+---
+
+## 4. 发现问题怎么反馈
+
+按这个格式贴给我，我不用再问一遍：
+
+```
+哪一项：[如 2.3 步骤 4]
+命令：  .\toolkit.exe --data-dir F:\accept-wiz add F:\wiz\my-tool.exe
+实际：  "将执行：my-tool.exe"（少了工作目录）
+预期：  应该显示完整路径 + 工作目录
+```
+
+或者直接把 `scripts\smoke.ps1` 的完整输出贴过来（含失败项那一行）。
+
+---
+
+## 5. 附：直接查库核对（可选）
+
+```powershell
+# 用 Python 直连（WSL/Windows 都行，路径按需改）
+python -c "import sqlite3;db=sqlite3.connect(r'F:\accept-wiz\data\toolkit.db');print(db.execute(\"select name,kind,version,arch,subsystem,review_state,source from tools\").fetchall())"
+```
+
+核对点：`review_state` 只有 `confirmed/pending/rejected` 三种；
+`source` 是 `scan:<路径>` 或 `wizard`/`manual`；`version_src` 是 `pe`/`manual`/`ai`。
