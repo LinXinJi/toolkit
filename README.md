@@ -44,7 +44,7 @@ powershell -ExecutionPolicy Bypass -File scripts\gui.ps1 -Release
 
 | 构建类型 | 前端来源 | 需要 Vite 吗 |
 |---|---|---|
-| `cargo run -p toolkit-gui`（debug） | `devUrl` → `http://localhost:1420` | **需要**：另一终端先跑 `npm --prefix ui run dev` |
+| `cargo run -p toolkit-gui`（debug） | `devUrl` → `http://127.0.0.1:1420` | **需要**：另一终端先跑 `npm --prefix ui run dev` |
 | `cargo run --release -p toolkit-gui` | `ui/dist` 静态文件 | 不需要 |
 
 > ⚠️ **两种"拒绝"含义完全不同，别混**：
@@ -71,7 +71,7 @@ powershell -ExecutionPolicy Bypass -File scripts\gui.ps1 -Release
 排查"为什么某个工具没图标"：
 
 ```bash
-toolkit icon <工具> --out D:/tmp/x.bmp     # 单独提取一次，看是否成功
+toolkit icon <工具> D:/tmp/x.bmp     # 输出路径是位置参数（没有 --out），单独提取一次看是否成功
 ```
 
 ## 构建与运行（CLI）
@@ -121,7 +121,7 @@ Toolkit.exe
 toolbox.portable        # 可选标记
 data/
   toolkit.db
-  icons/  logs/  backup/  pkgs/
+  icons/  logs/  backup/  pkgs/  configs/   # configs/ 放配置快照，删了就没法还原
 ```
 
 `journal_mode` 按介质自动决定并留痕在 `meta`（NTFS 本地盘 → WAL；FAT32/exFAT/可移动/网络盘 → TRUNCATE + FULL）。
@@ -129,7 +129,7 @@ data/
 ## 测试与验收
 
 ```bash
-cargo test          # 105 个单元/集成测试
+cargo test          # 106 个单元/集成测试（其中 5 个仅 Windows 编译）
 ```
 
 ```powershell

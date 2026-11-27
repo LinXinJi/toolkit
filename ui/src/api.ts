@@ -98,6 +98,8 @@ export interface Progress {
   total: number;
   finished: boolean;
   message: string;
+  /** 本阶段新增的草稿数（>0 时界面自动切到"待确认"） */
+  added: number;
 }
 
 export const PROGRESS_EVENT = "tk://progress";

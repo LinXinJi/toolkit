@@ -129,6 +129,13 @@ export default function App() {
         setRunning(false);
         setNotice(p.message);
         void refreshEnv();
+        // 扫描/发现产出的都是草稿，默认视图看不到 —— 自动切到待确认，
+        // 否则用户会觉得"点了没反应"
+        if (p.added > 0) {
+          setView("pending");
+          setKindFilter(null);
+          setQuery("");
+        }
         setReloadKey((k) => k + 1);
       }
     });
@@ -136,6 +143,16 @@ export default function App() {
       void un.then((f) => f());
     };
   }, [refreshEnv]);
+
+  // 兜底：如果后台线程异常、事件没回来，别让按钮永远变灰
+  useEffect(() => {
+    if (!running) return;
+    const t = window.setTimeout(() => {
+      setRunning(false);
+      setNotice("后台任务超过 120 秒没有任何进展，已解除锁定（可重试，或用 CLI 看详细日志）");
+    }, 120_000);
+    return () => window.clearTimeout(t);
+  }, [running, stages]);
 
   // 检索（120ms 防抖）
   useEffect(() => {

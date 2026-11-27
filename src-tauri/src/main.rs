@@ -44,11 +44,35 @@ struct Progress {
     finished: bool,
     /// 结束时的简短结论
     message: String,
+    /// 本阶段新增的草稿数（前端据此决定是否自动切到"待确认"）
+    added: u64,
 }
 
 const PROGRESS_EVENT: &str = "tk://progress";
 
-fn emit_progress(handle: &AppHandle, stage: &str, label: &str, done: u64, total: u64, finished: bool, message: &str) {
+fn emit_progress(
+    handle: &AppHandle,
+    stage: &str,
+    label: &str,
+    done: u64,
+    total: u64,
+    finished: bool,
+    message: &str,
+) {
+    emit_progress_added(handle, stage, label, done, total, finished, message, 0);
+}
+
+#[allow(clippy::too_many_arguments)]
+fn emit_progress_added(
+    handle: &AppHandle,
+    stage: &str,
+    label: &str,
+    done: u64,
+    total: u64,
+    finished: bool,
+    message: &str,
+    added: u64,
+) {
     let _ = handle.emit(
         PROGRESS_EVENT,
         Progress {
@@ -58,6 +82,7 @@ fn emit_progress(handle: &AppHandle, stage: &str, label: &str, done: u64, total:
             total,
             finished,
             message: message.to_string(),
+            added,
         },
     );
 }
@@ -336,7 +361,7 @@ fn run_discover(
 
     let after = store.count_review(ReviewState::Pending).unwrap_or(before);
     let added = (after - before).max(0);
-    emit_progress(
+    emit_progress_added(
         handle,
         "done",
         "发现完成",
@@ -344,55 +369,116 @@ fn run_discover(
         after.max(0) as u64,
         true,
         &format!("新增草稿 {added} 条，待确认共 {after} 条"),
+        added.max(0) as u64,
     );
 }
 
 // ── 目录扫描（同样后台 + 进度）───────────────────────────────────────────
 
+/// 展开 %VAR% 形式的路径（用户从资源管理器复制来的路径常带变量或引号）
+fn expand_env(raw: &str) -> String {
+    let mut out = String::with_capacity(raw.len());
+    let bytes: Vec<char> = raw.chars().collect();
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == '%' {
+            if let Some(end) = bytes[i + 1..].iter().position(|c| *c == '%') {
+                let name: String = bytes[i + 1..i + 1 + end].iter().collect();
+                if let Ok(v) = std::env::var(&name) {
+                    out.push_str(&v);
+                    i += end + 2;
+                    continue;
+                }
+            }
+        }
+        out.push(bytes[i]);
+        i += 1;
+    }
+    out
+}
+
+/// 清洗用户输入的扫描路径：引号、首尾空白、结尾分隔符、%VAR%
+///
+/// 从资源管理器"复制为路径"贴过来常带引号，用户手打常带尾反斜杠，
+/// 这些都按同一路径处理，不该报"不是目录"。
+fn clean_scan_path(raw: &str) -> PathBuf {
+    let trimmed = raw.trim();
+    let unquoted = trimmed
+        .trim_start_matches('"')
+        .trim_end_matches('"')
+        .trim_start_matches('\'')
+        .trim_end_matches('\'')
+        .trim();
+    let expanded = expand_env(unquoted);
+    // 只去掉结尾多余分隔符；盘符根（C:\）要保留
+    let mut p = expanded.trim_end_matches(['\\', '/']).to_string();
+    if p.len() == 2 && p.ends_with(':') {
+        p.push('\\');
+    }
+    PathBuf::from(p)
+}
+
 #[tauri::command]
 fn start_scan(handle: AppHandle, app: State<App>, path: String, force: bool) -> R<()> {
-    let store = app.store.clone();
-    let root = PathBuf::from(path);
+    let root = clean_scan_path(&path);
     if !root.is_dir() {
-        return Err(format!("不是目录：{}", root.display()));
+        return Err(format!("不是目录：{}（可粘贴资源管理器地址栏里的路径）", root.display()));
     }
+
+    let store = app.store.clone();
     std::thread::spawn(move || {
-        emit_progress(&handle, "dir", "扫描目录…", 0, 0, false, "");
+        let before = store.count_review(ReviewState::Pending).unwrap_or(0);
+        let display = root.display().to_string();
+        emit_progress(&handle, "dir", &format!("扫描 {display}…"), 0, 0, false, "");
+
         let opts = toolkit_discover::ScanOptions {
             force,
             ..Default::default()
         };
         let mut last_emit = std::time::Instant::now();
-        let result = toolkit_discover::scan_path(
-            &store,
-            &root,
-            toolkit_discover::RootKind::Dir,
-            &opts,
-            |s| {
-                // 限流：最多每 200ms 推一次，避免事件把前端刷爆
+
+        // 用 catch_unwind 兜住 panic：否则线程挂了就永远不发 done 事件，
+        // 前端会一直停在"正在扫描"，两个按钮全灰（实测踩过）
+        let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            toolkit_discover::scan_path(&store, &root, toolkit_discover::RootKind::Dir, &opts, |s| {
                 if last_emit.elapsed().as_millis() >= 200 {
                     emit_progress(
                         &handle,
                         "dir",
-                        "扫描目录…",
+                        &format!("扫描 {display}…"),
                         s.seen,
                         s.probed,
                         false,
-                        &format!("已探测 {}，命中工具 {}", s.probed, s.tools_found),
+                        &format!("已探测 {}，命中工具 {}，跳过缓存 {}", s.probed, s.tools_found, s.skipped_cached),
                     );
                     last_emit = std::time::Instant::now();
                 }
-            },
-        );
+            })
+        }));
+
         let msg = match result {
-            Ok(st) => format!(
-                "目录扫描：文件 {} → 工具 {}（跳缓存 {}，失败 {}）",
-                st.seen, st.tools_found, st.skipped_cached, st.errors
-            ),
-            Err(e) => format!("目录扫描失败：{e}"),
+            Ok(Ok(st)) => {
+                if st.tools_found == 0 && st.skipped_cached > 0 {
+                    format!(
+                        "扫描完成：{} 个文件都已在库中（跳缓存 {}），没有新增",
+                        st.seen, st.skipped_cached
+                    )
+                } else if st.tools_found == 0 {
+                    format!("扫描完成：{} 个文件里没有可识别的工具", st.seen)
+                } else {
+                    format!(
+                        "扫描完成：文件 {} → 工具 {}（跳缓存 {}，失败 {}）",
+                        st.seen, st.tools_found, st.skipped_cached, st.errors
+                    )
+                }
+            }
+            Ok(Err(e)) => format!("扫描失败：{e}"),
+            Err(_) => "扫描线程异常终止（已记录，可重试）".to_string(),
         };
-        emit_progress(&handle, "dir", "扫描目录…", 1, 1, true, &msg);
-        emit_progress(&handle, "done", "扫描结束", 0, 0, true, &msg);
+        let after = store.count_review(ReviewState::Pending).unwrap_or(before);
+        let added = (after - before).max(0) as u64;
+        emit_progress(&handle, "dir", &format!("扫描 {display}…"), 1, 1, true, &msg);
+        emit_progress_added(&handle, "done", "扫描结束", added, after.max(0) as u64, true, &msg, added);
     });
     Ok(())
 }
@@ -442,4 +528,53 @@ fn main() {
         ])
         .run(tauri::generate_context!())
         .expect("Tauri 启动失败");
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn cleans_quoted_and_trailing_separator() {
+        // 从中日资源管理器"复制为路径"来的形式
+        assert_eq!(
+            clean_scan_path(r#""C:\Program Files\""#),
+            PathBuf::from(r"C:\Program Files")
+        );
+        assert_eq!(
+            clean_scan_path(r"C:\Program Files\\"),
+            PathBuf::from(r"C:\Program Files")
+        );
+        assert_eq!(
+            clean_scan_path("  D:/Tools/  "),
+            PathBuf::from("D:/Tools")
+        );
+    }
+
+    #[test]
+    fn keeps_drive_root() {
+        assert_eq!(clean_scan_path(r"C:\"), PathBuf::from(r"C:\"));
+        assert_eq!(clean_scan_path("D:"), PathBuf::from(r"D:\"));
+    }
+
+    #[test]
+    fn expands_env_vars() {
+        // 用一定存在的变量做断言基准
+        let userprofile = std::env::var("USERPROFILE").unwrap_or_default();
+        if userprofile.is_empty() {
+            return;
+        }
+        assert_eq!(
+            clean_scan_path("%USERPROFILE%"),
+            PathBuf::from(&userprofile)
+        );
+    }
+
+    #[test]
+    fn unknown_env_var_left_alone() {
+        assert_eq!(
+            clean_scan_path("%NOT_A_REAL_VAR_XYZ%\\a"),
+            PathBuf::from("%NOT_A_REAL_VAR_XYZ%\\a")
+        );
+    }
 }

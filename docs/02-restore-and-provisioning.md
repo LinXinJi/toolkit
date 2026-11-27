@@ -11,12 +11,12 @@
 | 能力 | 可行性 | 说明 |
 | --- | --- | --- |
 | 全量还原（一次性装回所有工具） | ✅ | 有来源记录的走自动化，无来源的进人工清单 |
-| 按需还原（只装勾选的/某个清单/某个标签） | ✅ | `--only` / profile / 交互勾选 |
+| 按需还原（只装部分工具） | ✅ | `--only <名字/路径片段>` + `--tier A` 过滤；无 profile、无交互勾选（未实现） |
 | 版本锁定还原（装回原来的版本，不是最新版） | ⚠️ 部分 | 依赖源站是否还托管旧版；有离线包则可 100% 锁定 |
-| **离线全量还原（无网络，U 盘直装）** | ✅ | 需可选"安装包仓库"，把安装器按 sha256 存进 `data/pkgs/` |
-| 还原前预演（先看清单再决定） | ✅ | `--dry-run` 生成差异表 |
-| 中断续装（装到一半断电/失败） | ✅ | 状态机 + `restore_items` 逐项落库 |
-| 还原后校验（版本对不对、能不能启动） | ✅ | 装完重扫 + 试启动 |
+| **离线全量还原（无网络，U 盘直装）** | ❌ v1 未实现 | 设计了“安装包仓库”（`data/pkgs/` 按 sha256 存），但 `cache.rs`／下载校验都还没写 |
+| 还原前预演（先看清单再决定） | ✅ | **不加 `--yes` 就是预演**（没有 `--plan`／`--dry-run` 开关） |
+| 中断续装（装到一半断电/失败） | ✅ | 状态机 + `restore_items` 逐项落库，`--resume <run_id>` |
+| 还原后校验（版本对不对、能不能启动） | ❌ v1 未实现 | 目前只重扫比对“路径是否已存在” |
 | 装回工具的配置文件/许可证/设置 | ❌ v1 不做 | 风险高（覆盖用户数据），列为 v2 |
 | 还原驱动/系统组件/需要账号授权的商业软件 | ❌ | 只生成人工待办 |
 
@@ -35,8 +35,10 @@
 
 ### 三条硬前提
 1. **扫描阶段采集来源**（注册表 `Uninstall` 键里的 `UninstallString`、`QuietUninstallString`、winget 的 `InstalledLocation`、scoop/choco 目录 = 天然来源）。
-2. **数据库不单独带走**：便携模式下整个 `data/` 目录就是全部；非便携模式提供 `toolkit export --bundle` 打成一个 `.tkbundle.zip`（清单 + 图标 + 可选安装包）。
-3. **清单要能人读**：额外导出 YAML manifest，可以进 git、可以手改、可以在没有本软件的新机器上照着装。
+2. **数据库不单独带走**：便携模式下整个 `data/` 目录就是全部；非便携模式用 `toolkit export` 导出 `manifest.json`（只有清单，没有图标和安装包）。
+   > 计划中的 `export --bundle`（`.tkbundle.zip` = 清单 + 图标 + 可选安装包）**未实现**，属 M2.5b。
+3. **清单要能人读**：清单是 JSON（`toolkit.manifest/v1`），可以进 git、可以手改、可以在没有本软件的新机器上照着装。
+   > 早期设计写的是 YAML；落地时改成 JSON（见 §9 末尾的说明）。
 
 ---
 
@@ -103,8 +105,9 @@ data/pkgs/index.json          # 冗余索引，DB 损坏也能靠它救
 - **合规提示**：缓存的安装包仅供**自己跨机重装**，不要随产品分发；UI 上明确写这句，避免用户打包发人（许可风险）。
 
 ### 3.3 交叉支持
-- 支持"导出到另一台机器直接跑 CLI"：`toolkit restore --manifest x.yaml --plan` 可在**没装本软件 GUI** 的环境用 `toolkit-cli` 单文件执行。
-- 支持"从清单反向重建 DB"（无 DB 也能装，装完扫描自动建库）。
+- 支持“导出到另一台机器直接跑 CLI”：先 `toolkit import manifest.json` 把来源补回库，再 `toolkit restore`（不加 `--yes` 即预演）。
+  > 设计稿里的 `restore --manifest x.yaml --plan` **没有实现**：`restore` 不接清单参数，清单只走 `import`。
+- 支持“从清单反向重建 DB”（无 DB 也能装，装完扫描自动建库）—— 属后续计划，v1 未实现。
 
 ---
 
@@ -209,7 +212,7 @@ crates/install/
   planner.rs       对比目标机现状 → Plan 项列表
   executor.rs      状态机执行（单线程串行，逐项事务落库）
   cache.rs         artifacts 包仓（下载/校验/导入/清理）
-  manifest.rs      YAML/JSON 清单 读写（双向）
+  manifest.rs      JSON 清单 读写（双向）—— 早期设计写的 YAML/JSON，落地只做 JSON
 ```
 
 ```rust
@@ -237,14 +240,20 @@ pending ─► running ─► ok
 
 ### CLI 契约（同时也兼容 GUI 内部调用）
 ```bash
-toolkit restore --plan                     # 只生成差异表，不动系统
-toolkit restore --only tag:dev --dry-run
-toolkit restore --profile backend --offline --from-disk F:/tk/data/pkgs
-toolkit restore --resume <run_id>
-toolkit export --manifest tools.yaml --with-pkgs
-toolkit export --bundle tk.tkbundle.zip    # 清单+图标+可选包
-toolkit import --bundle tk.tkbundle.zip
+# 与 cli/src/main.rs 的 clap 定义逐一对过（均为实际可用的开关）
+toolkit restore                             # 只生成差异表，不动系统（预演）
+toolkit restore --only 7z                  # 只处理名字/路径含该串的工具
+toolkit restore --tier A --yes              # 真正执行（A 级 = 包管理器可复现；不加 --yes 仍是预演）
+toolkit restore --manual-only               # 只出人工清单，不做自动安装
+toolkit restore --include-present           # 把“路径已存在”的也列出来
+toolkit restore --resume <run_id>           # 续跑某次未完成的还原
+toolkit export [out.json]                   # 默认 data/manifest.json
+toolkit import manifest.json                # 把来源补回库（不新建工具、不改确认状态）
 ```
+
+> 设计稿里还写过 `--plan`／`--dry-run`／`--profile`／`--offline`／`--from-disk`／
+> `--manifest`／`--with-pkgs`／`--bundle`，这些开关**都没有实现**，别照旧稿敲；
+> 上表是与 `cli/src/main.rs` 的 clap 定义逐一对过的。
 
 ---
 
@@ -277,7 +286,7 @@ toolkit import --bundle tk.tkbundle.zip
 3. **来源白名单**：默认只信 `winget/scoop/choco/msstore` + 官方域名直链；其他来源需显式放行。
 4. **AI 不执行**：AI 只产出"候选来源建议 + confidence + 理由"，落进确认队列。
 5. **回滚**：每项记录 `uninstall_ref`，提供"撤销本次还原"（尽力而为，不保证干净）。
-6. **许可证**：缓存安装包仅限自用；UI 明示；`export --with-pkgs` 时提示不要分发。
+6. **许可证**：缓存安装包仅限自用；UI 明示；将来的 `export --with-pkgs` 时提示不要分发（该开关尚未实现）。
 
 ---
 
