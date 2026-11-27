@@ -22,6 +22,8 @@ use toolkit_store::Store;
 struct App {
     store: Arc<Store>,
     data: DataDir,
+    /// 当前扫描的取消令牌（同一时刻只允许一个目录扫描）
+    scan_cancel: std::sync::Mutex<Option<Arc<std::sync::atomic::AtomicBool>>>,
 }
 
 type R<T> = Result<T, String>;
@@ -426,6 +428,14 @@ fn start_scan(handle: AppHandle, app: State<App>, path: String, force: bool) -> 
     }
 
     let store = app.store.clone();
+    let cancel = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    if let Ok(mut slot) = app.scan_cancel.lock() {
+        if let Some(prev) = slot.take() {
+            prev.store(true, std::sync::atomic::Ordering::Relaxed);
+        }
+        *slot = Some(cancel.clone());
+    }
+
     std::thread::spawn(move || {
         let before = store.count_review(ReviewState::Pending).unwrap_or(0);
         let display = root.display().to_string();
@@ -433,30 +443,35 @@ fn start_scan(handle: AppHandle, app: State<App>, path: String, force: bool) -> 
 
         let opts = toolkit_discover::ScanOptions {
             force,
+            cancel: Some(cancel.clone()),
             ..Default::default()
         };
-        let mut last_emit = std::time::Instant::now();
 
         // 用 catch_unwind 兜住 panic：否则线程挂了就永远不发 done 事件，
         // 前端会一直停在"正在扫描"，两个按钮全灰（实测踩过）
         let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
             toolkit_discover::scan_path(&store, &root, toolkit_discover::RootKind::Dir, &opts, |s| {
-                if last_emit.elapsed().as_millis() >= 200 {
-                    emit_progress(
-                        &handle,
-                        "dir",
-                        &format!("扫描 {display}…"),
-                        s.seen,
-                        s.probed,
-                        false,
-                        &format!("已探测 {}，命中工具 {}，跳过缓存 {}", s.probed, s.tools_found, s.skipped_cached),
-                    );
-                    last_emit = std::time::Instant::now();
-                }
+                emit_progress(
+                    &handle,
+                    "dir",
+                    &format!("扫描 {display}…"),
+                    s.seen,
+                    s.probed,
+                    false,
+                    &format!(
+                        "已看 {} 个文件 · 探测 {} · 命中工具 {} · 跳缓存 {}",
+                        s.seen, s.probed, s.tools_found, s.skipped_cached
+                    ),
+                );
             })
         }));
 
+        let cancelled = cancel.load(std::sync::atomic::Ordering::Relaxed);
         let msg = match result {
+            Ok(Ok(st)) if st.cancelled || cancelled => format!(
+                "已取消：看了 {} 个文件，命中工具 {}（未完成的部分下次扫描会继续）",
+                st.seen, st.tools_found
+            ),
             Ok(Ok(st)) => {
                 if st.tools_found == 0 && st.skipped_cached > 0 {
                     format!(
@@ -481,6 +496,21 @@ fn start_scan(handle: AppHandle, app: State<App>, path: String, force: bool) -> 
         emit_progress_added(&handle, "done", "扫描结束", added, after.max(0) as u64, true, &msg, added);
     });
     Ok(())
+}
+
+/// 取消正在进行的目录扫描
+#[tauri::command]
+fn cancel_scan(app: State<App>) -> R<bool> {
+    match app.scan_cancel.lock() {
+        Ok(slot) => {
+            if let Some(flag) = slot.as_ref() {
+                flag.store(true, std::sync::atomic::Ordering::Relaxed);
+                return Ok(true);
+            }
+            Ok(false)
+        }
+        Err(_) => Err("取消令牌被污染".to_string()),
+    }
 }
 
 fn to_summary(t: Tool) -> ToolSummary {
@@ -513,6 +543,7 @@ fn main() {
         .manage(App {
             store: Arc::new(store),
             data,
+            scan_cancel: std::sync::Mutex::new(None),
         })
         .invoke_handler(tauri::generate_handler![
             env_info,
@@ -524,7 +555,8 @@ fn main() {
             review,
             launch_tool,
             start_discover,
-            start_scan
+            start_scan,
+            cancel_scan
         ])
         .run(tauri::generate_context!())
         .expect("Tauri 启动失败");

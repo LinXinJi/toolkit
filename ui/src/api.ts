@@ -130,6 +130,9 @@ export const api = {
   /** 后台启动目录扫描，进度同样走事件 */
   startScan: (path: string, force = false) => invoke<void>("start_scan", { path, force }),
 
+  /** 取消正在进行的目录扫描（置位取消令牌，遍历会尽快退出） */
+  cancelScan: () => invoke<boolean>("cancel_scan"),
+
   /** 取图标（BMP 字节）；空数组表示没有图标 */
   iconFor: (id: number) => invoke<ArrayBuffer | Uint8Array>("icon_for", { id }),
 };

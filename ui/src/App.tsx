@@ -98,6 +98,12 @@ export default function App() {
   const [launchInfo, setLaunchInfo] = useState<LaunchReport | null>(null);
   const [stages, setStages] = useState<Progress[]>([]);
   const [running, setRunning] = useState(false);
+  /** 正在跑什么：scan = 目录扫描（进度未知），discover = 分阶段（进度可算） */
+  const [runningKind, setRunningKind] = useState<"scan" | "discover" | null>(null);
+  /** 本轮预期的阶段数，用来算百分比 */
+  const [expectedStages, setExpectedStages] = useState(0);
+  const [startedAt, setStartedAt] = useState<number | null>(null);
+  const [clock, setClock] = useState(Date.now());
   const [scanPath, setScanPath] = useState("");
   const [reloadKey, setReloadKey] = useState(0);
 
@@ -127,6 +133,8 @@ export default function App() {
       });
       if (p.finished && p.stage === "done") {
         setRunning(false);
+        setRunningKind(null);
+        setStartedAt(null);
         setNotice(p.message);
         void refreshEnv();
         // 扫描/发现产出的都是草稿，默认视图看不到 —— 自动切到待确认，
@@ -143,6 +151,13 @@ export default function App() {
       void un.then((f) => f());
     };
   }, [refreshEnv]);
+
+  // 运行期间每 500ms 刷新一次"已用时"
+  useEffect(() => {
+    if (!running) return;
+    const id = window.setInterval(() => setClock(Date.now()), 500);
+    return () => window.clearInterval(id);
+  }, [running]);
 
   // 兜底：如果后台线程异常、事件没回来，别让按钮永远变灰
   useEffect(() => {
@@ -249,6 +264,9 @@ export default function App() {
     async (which: "all" | "registry" | "startmenu" | "apps") => {
       setStages([]);
       setRunning(true);
+      setRunningKind("discover");
+      setExpectedStages(which === "all" ? 4 : 1);
+      setStartedAt(Date.now());
       setNotice("");
       try {
         await api.startDiscover(
@@ -270,6 +288,9 @@ export default function App() {
     if (!p) return;
     setStages([]);
     setRunning(true);
+    setRunningKind("scan");
+    setExpectedStages(0);
+    setStartedAt(Date.now());
     setNotice("");
     try {
       await api.startScan(p, false);
@@ -382,14 +403,53 @@ export default function App() {
 
       {(running || stages.length > 0) && (
         <div className="progress">
+          <div className="progress-head">
+            <span className="spinner">{running ? "进行中…" : "已完成"}</span>
+            {startedAt != null && (
+              <span className="elapsed">
+                已用 {Math.max(0, Math.round((clock - startedAt) / 1000))} 秒
+              </span>
+            )}
+            {running && runningKind === "scan" && (
+              <button
+                className="cancel"
+                onClick={() => {
+                  void api.cancelScan().then((ok) => {
+                    if (!ok) setNotice("当前没有可取消的扫描");
+                  });
+                }}
+              >
+                取消扫描
+              </button>
+            )}
+          </div>
+
+          {/* 扫描：总文件数事先未知 → 不定长滚动条；发现：按阶段算百分比 */}
+          <div className={`bar ${expectedStages > 0 ? "determinate" : "indeterminate"}`}>
+            <div
+              className="bar-fill"
+              style={
+                expectedStages > 0
+                  ? {
+                      width: `${Math.min(
+                        100,
+                        (stages.filter((s) => s.finished && s.stage !== "done").length /
+                          expectedStages) *
+                          100,
+                      )}%`,
+                    }
+                  : undefined
+              }
+            />
+          </div>
+
           {stages.map((s) => (
             <div key={s.stage} className={`stage ${s.finished ? "done" : "active"}`}>
               <span className="dot">{s.finished ? "✓" : "●"}</span>
               <span className="label">{s.label}</span>
-              <span className="msg">{s.message || (s.done > 0 ? `已处理 ${s.done}` : "")}</span>
+              <span className="msg">{s.message}</span>
             </div>
           ))}
-          {running && <span className="spinner">进行中…</span>}
         </div>
       )}
 

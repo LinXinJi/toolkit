@@ -49,6 +49,8 @@ pub struct ScanOptions {
     pub skip_dirs: Vec<String>,
     /// 只统计不写库
     pub dry_run: bool,
+    /// 取消令牌：置位后尽快停止遍历（GUI 的"取消"按钮用）
+    pub cancel: Option<std::sync::Arc<std::sync::atomic::AtomicBool>>,
 }
 
 impl Default for ScanOptions {
@@ -66,6 +68,7 @@ impl Default for ScanOptions {
                 "Installer".into(),
             ],
             dry_run: false,
+            cancel: None,
         }
     }
 }
@@ -87,19 +90,22 @@ pub struct ScanStats {
     pub tools_added: u64,
     pub tools_updated: u64,
     pub elapsed_ms: u128,
+    /// 是否被取消（遍历中途退出）
+    pub cancelled: bool,
 }
 
 impl ScanStats {
     pub fn note(&self) -> String {
         format!(
-            "seen={} ignored={} cached={} probed={} tools={} err={} {}ms",
+            "seen={} ignored={} cached={} probed={} tools={} err={} {}ms{}",
             self.seen,
             self.ignored,
             self.skipped_cached,
             self.probed,
             self.tools_found,
             self.errors,
-            self.elapsed_ms
+            self.elapsed_ms,
+            if self.cancelled { " cancelled" } else { "" }
         )
     }
 }
@@ -171,12 +177,22 @@ pub fn scan_path(
     let mut cache_rows: Vec<CacheRow> = Vec::with_capacity(opts.batch);
     let mut candidates: Vec<Candidate> = Vec::with_capacity(opts.batch);
 
-    let mut flush = |tools: &mut Vec<Tool>,
-                     cache_rows: &mut Vec<CacheRow>,
-                     stats: &mut ScanStats|
-     -> Result<()> {
+    // 注意：这里必须是"函数 + 显式传入回调"，不能是捕获 on_progress 的闭包——
+    // 遍历循环里也要调用 on_progress，闭包捕获会导致 FnMut 借用冲突
+    fn flush<F>(
+        store: &Store,
+        dry_run: bool,
+        scan_id: i64,
+        tools: &mut Vec<Tool>,
+        cache_rows: &mut Vec<CacheRow>,
+        stats: &mut ScanStats,
+        on_progress: &mut F,
+    ) -> Result<()>
+    where
+        F: FnMut(&ScanStats),
+    {
         if !tools.is_empty() || !cache_rows.is_empty() {
-            if !opts.dry_run {
+            if !dry_run {
                 store.upsert_batch(std::mem::take(tools), std::mem::take(cache_rows))?;
                 // 进度落库：崩了也能从 scans.note 看出停在哪儿
                 let _ = store.scan_mark(scan_id, stats.note());
@@ -187,7 +203,7 @@ pub fn scan_path(
         }
         on_progress(stats);
         Ok(())
-    };
+    }
 
     let iter = walker.into_iter().filter_entry(|e| {
         if e.depth() == 0 || !e.file_type().is_dir() {
@@ -200,7 +216,23 @@ pub fn scan_path(
             .any(|s| s.to_ascii_lowercase() == name)
     });
 
+    // 遍历阶段也要按时间上报：只在"凑够 500 个候选"时才回调，会让
+    // 大目录（文件多但可执行文件少）看起来完全卡住
+    let mut last_tick = std::time::Instant::now();
+
     for entry in iter {
+        // 每 250ms 上报一次真实进度，并检查取消
+        if last_tick.elapsed().as_millis() >= 250 {
+            if let Some(flag) = &opts.cancel {
+                if flag.load(std::sync::atomic::Ordering::Relaxed) {
+                    stats.cancelled = true;
+                    break;
+                }
+            }
+            stats.elapsed_ms = started.elapsed().as_millis();
+            on_progress(&stats);
+            last_tick = std::time::Instant::now();
+        }
         let entry = match entry {
             Ok(e) => e,
             Err(e) => {
@@ -262,7 +294,15 @@ pub fn scan_path(
                 &mut stats,
             );
             candidates.clear();
-            flush(&mut tools, &mut cache_rows, &mut stats)?;
+            flush(
+                store,
+                opts.dry_run,
+                scan_id,
+                &mut tools,
+                &mut cache_rows,
+                &mut stats,
+                &mut on_progress,
+            )?;
         }
     }
     if !candidates.is_empty() {
@@ -276,7 +316,15 @@ pub fn scan_path(
             &mut stats,
         );
     }
-    flush(&mut tools, &mut cache_rows, &mut stats)?;
+    flush(
+        store,
+        opts.dry_run,
+        scan_id,
+        &mut tools,
+        &mut cache_rows,
+        &mut stats,
+        &mut on_progress,
+    )?;
 
     stats.elapsed_ms = started.elapsed().as_millis();
     if !opts.dry_run {
