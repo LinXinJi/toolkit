@@ -1086,6 +1086,184 @@ fn map_artifact(row: &Row<'_>) -> rusqlite::Result<ArtifactRow> {
     })
 }
 
+
+// ── 文档（docs / docs_fts）────────────────────────────────────────────────
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct DocRow {
+    pub id: i64,
+    pub tool_id: Option<i64>,
+    pub title: String,
+    /// 文件路径或 help://<uid> 这种伪 URI
+    pub uri: String,
+    /// readme | manual | pdf | chm | url | help | license
+    pub kind: String,
+    pub lang: Option<String>,
+    pub bytes: Option<i64>,
+    pub mtime: Option<i64>,
+    pub summary: Option<String>,
+    pub summary_src: Option<String>,
+    pub last_open: Option<i64>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct DocHit {
+    pub doc_id: i64,
+    pub tool_id: Option<i64>,
+    pub tool_name: String,
+    pub title: String,
+    pub uri: String,
+    pub kind: String,
+}
+
+const DOC_COLS: &str =
+    "id, tool_id, title, uri, kind, lang, bytes, mtime, summary, summary_src, last_open";
+
+/// 插入/更新一篇文档，并把正文写进 FTS（汉字走 bigram，与工具检索一致）
+pub fn upsert_doc(conn: &Connection, d: &DocRow, body: &str) -> Result<i64> {
+    let existing: Option<i64> = conn
+        .query_row(
+            "SELECT id FROM docs WHERE ifnull(tool_id,-1)=ifnull(?1,-1) AND uri=?2",
+            params![d.tool_id, d.uri],
+            |r| r.get(0),
+        )
+        .optional()?;
+
+    let id = match existing {
+        Some(id) => {
+            conn.execute(
+                "UPDATE docs SET title=?2, kind=?3, lang=?4, bytes=?5, mtime=?6,
+                    summary=coalesce(?7, summary), summary_src=coalesce(?8, summary_src),
+                    last_open=coalesce(?9, last_open)
+                 WHERE id=?1",
+                params![
+                    id,
+                    d.title,
+                    d.kind,
+                    d.lang,
+                    d.bytes,
+                    d.mtime,
+                    d.summary,
+                    d.summary_src,
+                    d.last_open
+                ],
+            )?;
+            id
+        }
+        None => {
+            conn.execute(
+                "INSERT INTO docs(tool_id, title, uri, kind, lang, bytes, mtime,
+                    summary, summary_src, last_open)
+                 VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10)",
+                params![
+                    d.tool_id,
+                    d.title,
+                    d.uri,
+                    d.kind,
+                    d.lang,
+                    d.bytes,
+                    d.mtime,
+                    d.summary,
+                    d.summary_src,
+                    d.last_open
+                ],
+            )?;
+            conn.last_insert_rowid()
+        }
+    };
+
+    // FTS：先删后插，保证幂等
+    conn.execute("DELETE FROM docs_fts WHERE rowid=?1", params![id])?;
+    let title_tokens = index_tokens(&d.title);
+    let body_tokens = index_tokens(body);
+    conn.prepare_cached(
+        "INSERT INTO docs_fts(rowid, title, body) VALUES (?1, ?2, ?3)",
+    )?
+    .execute(params![id, title_tokens, body_tokens])?;
+    Ok(id)
+}
+
+pub fn get_doc(conn: &Connection, id: i64) -> Result<Option<DocRow>> {
+    let sql = format!("SELECT {DOC_COLS} FROM docs WHERE id=?1");
+    Ok(conn.query_row(&sql, params![id], map_doc).optional()?)
+}
+
+/// tool_id 为 None 时返回所有文档
+pub fn list_docs(conn: &Connection, tool_id: Option<i64>, limit: usize) -> Result<Vec<DocRow>> {
+    let sql = format!(
+        "SELECT {DOC_COLS} FROM docs WHERE (?1 IS NULL OR tool_id=?1) \
+         ORDER BY tool_id, kind, title LIMIT ?2"
+    );
+    let mut stmt = conn.prepare(&sql)?;
+    let rows = stmt.query_map(params![tool_id, limit.max(1) as i64], map_doc)?;
+    let mut out = Vec::new();
+    for r in rows {
+        out.push(r?);
+    }
+    Ok(out)
+}
+
+pub fn delete_doc(conn: &Connection, id: i64) -> Result<()> {
+    conn.execute("DELETE FROM docs_fts WHERE rowid=?1", params![id])?;
+    conn.execute("DELETE FROM docs WHERE id=?1", params![id])?;
+    Ok(())
+}
+
+pub fn count_docs(conn: &Connection) -> Result<i64> {
+    Ok(conn.query_row("SELECT count(*) FROM docs", [], |r| r.get(0))?)
+}
+
+/// 全库文档检索（跨工具）
+pub fn search_docs(conn: &Connection, q: &SearchQuery) -> Result<Vec<DocHit>> {
+    let tokens = crate::repo::super_tokens(&q.free);
+    let Some(expr) = tokens else {
+        return Ok(Vec::new());
+    };
+    let sql = "SELECT d.id, d.tool_id, ifnull(t.name,''), d.title, d.uri, d.kind \
+               FROM docs d JOIN docs_fts f ON f.rowid = d.id \
+               LEFT JOIN tools t ON t.id = d.tool_id \
+               WHERE docs_fts MATCH ?1 \
+               ORDER BY bm25(docs_fts, 8.0, 1.0) ASC LIMIT ?2";
+    let mut stmt = conn.prepare(sql)?;
+    let rows = stmt.query_map(params![expr, q.limit.max(1) as i64], |r| {
+        Ok(DocHit {
+            doc_id: r.get(0)?,
+            tool_id: r.get(1)?,
+            tool_name: r.get(2)?,
+            title: r.get(3)?,
+            uri: r.get(4)?,
+            kind: r.get(5)?,
+        })
+    })?;
+    let mut out = Vec::new();
+    for r in rows {
+        out.push(r?);
+    }
+    Ok(out)
+}
+
+/// 把查询串变成 FTS 表达式（供 search_docs 用）
+fn super_tokens(free: &str) -> Option<String> {
+    let t = query_tokens(free);
+    match_expr(&t)
+}
+
+fn map_doc(row: &Row<'_>) -> rusqlite::Result<DocRow> {
+    Ok(DocRow {
+        id: row.get(0)?,
+        tool_id: row.get(1)?,
+        title: row.get(2)?,
+        uri: row.get(3)?,
+        kind: row.get(4)?,
+        lang: row.get(5)?,
+        bytes: row.get(6)?,
+        mtime: row.get(7)?,
+        summary: row.get(8)?,
+        summary_src: row.get(9)?,
+        last_open: row.get(10)?,
+    })
+}
+
 fn map_tool(row: &Row<'_>) -> rusqlite::Result<Tool> {
     let launch_spec_json: String = row.get(8)?;
     let kind: String = row.get(3)?;

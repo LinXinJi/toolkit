@@ -574,3 +574,36 @@ indeterminate 的无限循环动画。
 * 缓存包**只给自己跨机重装**，不要随产品分发（许可风险），文档与 `--with-pkgs` 导出均有提示
 * 压缩包（`.zip`）不自动装：解压到哪、算不算便携工具属于策略问题，留人工
 * 离线还原目前一次只跑一个安装器（`.exe` 是交互式的，无法并发）
+
+## M3 文档索引（第一版，实测）
+
+### 做的事
+* `crates/discover/src/docs.rs`：文档发现（README/md/txt/chm/pdf/docs 子目录）+ 正文抽取
+  （md/txt 直读、html 去标签、**pdf/chm 按扩展名拒绝**）+ `--help` 抓取（3 秒超时）
+* `store`：`docs` / `docs_fts` 读写（汉字 bigram，与工具检索同一套分词）
+* 正文落盘 `data/docs/<id>.txt`，DB 只存元数据 + FTS 索引
+* CLI：`doc discover|list|search|show|open|remove`
+
+### 两个真实发现
+1. **"假 PDF" 会被当文本抽取**
+   测试用 `%PDF-1.4 fake` 这种纯 ASCII 内容，`extract_text` 原本会照单全收，
+   把二进制垃圾索引进 FTS。改成**按扩展名黑名单**（pdf/chm/zip/exe/dll/png…）拒绝，
+   比"看有没有 NUL 字节"可靠得多。
+2. **一次误判**：`doc search 压缩` 只显示 1 篇，我以为 FTS 漏了；
+   直接查库发现 `MATCH "压缩"` 返回 2 行——是我 `| head -4` 把第二条截掉了。
+   **教训：验证输出别用会截断的管道**，否则会去修不存在的问题。
+
+### 实测（真实目录）
+| 步骤 | 结果 |
+|---|---|
+| `doc discover --tool app`（预览） | 识别 3 篇：readme / manual(docs/guide.md) / pdf |
+| `--yes` 写入 | 索引 3 篇，其中 **2 篇有正文**（PDF 只登记） |
+| `doc search 解压` | 命中 README.md，带上下文片段 |
+| `doc search 压缩` | 命中 2 篇（README 的"解压缩" + guide 的"压缩"） |
+| `doc show 1` | 元数据 + 前 40 行正文 |
+| 重复 discover | 不产生重复条目（`tool_id + uri` 唯一） |
+
+### 还没做（M3b）
+* GUI 里的文档预览面板（现在只能 `doc open` 交给系统程序）
+* 工具的"文档"页签、以及在详情里直接看 README
+* AI 摘要（属于 M4：DeepSeek 无 embedding 接口，计划用 FTS 粗排 + LLM 摘要）

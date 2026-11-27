@@ -832,6 +832,32 @@ scoop/choco 目录特征 → `A`、msi ProductCode → `D`、官网 URL → `B`�
 
 ---
 
+### `doc` — 文档索引与全文检索
+
+```powershell
+.\toolkit.exe doc discover --tool 7z            # 预览：这个工具旁边有哪些文档
+.\toolkit.exe doc discover --all --yes          # 全部已确认工具，真写入索引
+.\toolkit.exe doc discover --tool x --yes --help-text   # 顺便抓 --help 存成文档
+.\toolkit.exe doc list                          # 已索引的文档
+.\toolkit.exe doc search 解压                    # 跨工具全文检索
+.\toolkit.exe doc show 12                       # 元数据 + 正文前 40 行
+.\toolkit.exe doc open 12                       # 用系统默认程序打开
+.\toolkit.exe doc remove 12                     # 删除索引
+```
+
+收哪些：工具目录下的 `README*`、`*.md`、`*.txt`、`*.rst`、`LICENSE*`、`*.chm`、`*.pdf`，
+以及一层 `docs/` 子目录。
+
+| 类型 | 是否抽正文 | 说明 |
+| --- | --- | --- |
+| md / txt / rst / html | ✅ | 进 FTS，可全文搜 |
+| pdf / chm | ❌ 只登记 | 抽 PDF 要引整个解析栈，收益不划算；`doc open` 交给系统程序 |
+| `--help` 输出 | ✅ | CLI 工具最有用的"文档"，3 秒超时保护 |
+
+正文存在 `data/docs/<id>.txt`，**不进数据库**——PDF/手册全塞 SQLite 会让库几十倍膨胀。
+
+---
+
 ### `pkg` — 离线安装包仓
 
 ```powershell

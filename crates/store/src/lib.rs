@@ -702,3 +702,36 @@ impl Store {
         repo::artifacts_total_bytes(&conn)
     }
 }
+
+// ── 文档索引（M3）────────────────────────────────────────────────────────
+pub use repo::{DocHit, DocRow};
+
+impl Store {
+    pub fn upsert_doc(&self, doc: DocRow, body: String) -> Result<i64> {
+        self.write_wait(move |conn| repo::upsert_doc(conn, &doc, &body))
+    }
+
+    pub fn get_doc(&self, id: i64) -> Result<Option<DocRow>> {
+        let conn = self.readers.get()?;
+        repo::get_doc(&conn, id)
+    }
+
+    pub fn list_docs(&self, tool_id: Option<i64>, limit: usize) -> Result<Vec<DocRow>> {
+        let conn = self.readers.get()?;
+        repo::list_docs(&conn, tool_id, limit)
+    }
+
+    pub fn delete_doc(&self, id: i64) -> Result<()> {
+        self.write_wait(move |conn| repo::delete_doc(conn, id))
+    }
+
+    pub fn count_docs(&self) -> Result<i64> {
+        let conn = self.readers.get()?;
+        repo::count_docs(&conn)
+    }
+
+    pub fn search_docs(&self, q: &SearchQuery) -> Result<Vec<DocHit>> {
+        let conn = self.readers.get()?;
+        repo::search_docs(&conn, q)
+    }
+}

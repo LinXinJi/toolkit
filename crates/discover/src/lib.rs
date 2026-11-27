@@ -10,6 +10,7 @@
 //! 命中的文件直接跳过，二次扫描能做到接近 0 探测开销。
 
 pub mod appx;
+pub mod docs;
 pub mod registry;
 pub mod start_menu;
 

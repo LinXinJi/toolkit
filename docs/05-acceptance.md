@@ -239,6 +239,21 @@ cargo run -p toolkit-gui
 - [ ] 填一个不存在的目录 → 明确报「不是目录：…」而不是静默失败
 - [ ] `toolkit icon <工具> D:/tmp/x.bmp` 能生成可打开的图（排查用；输出路径是**位置参数**，没有 `--out`）
 
+### 2.11 文档索引（M3）
+
+```powershell
+.\target\release\toolkit.exe --data-dir F:\accept-doc doc discover --tool <工具>
+.\target\release\toolkit.exe --data-dir F:\accept-doc doc discover --tool <工具> --yes --help-text
+.\target\release\toolkit.exe --data-dir F:\accept-doc doc search <关键词>
+```
+
+- [ ] `doc discover` 默认**只预览**（列出候选 + 大小），不加 `--yes` 不写库
+- [ ] `--yes` 后 `data/docs/` 下出现 `<id>.txt`
+- [ ] `doc list` 里 PDF/CHM 显示"仅登记"，md/txt 显示"已抽取"
+- [ ] 中文关键词能命中，并打印上下文片段
+- [ ] 同一工具重复 discover 不产生重复条目
+- [ ] `doc show` 显示元数据 + 正文前 40 行
+
 ---
 
 ## 3. 明确不在本次验收范围

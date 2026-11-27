@@ -145,6 +145,11 @@ enum Cmd {
         #[arg(long)]
         offline: bool,
     },
+    /// 文档索引：发现 README/手册、全文检索
+    Doc {
+        #[command(subcommand)]
+        action: DocCmd,
+    },
     /// 离线安装包仓：缓存/校验/清理安装包
     Pkg {
         #[command(subcommand)]
@@ -270,6 +275,7 @@ fn main() -> Result<()> {
             resume,
             offline,
         ),
+        Cmd::Doc { action } => doccmd(&store, &data, action),
         Cmd::Pkg { action } => pkg(&store, &data, action),
         Cmd::Export { out } => export_manifest(&store, &data, out),
         Cmd::Import { manifest } => import_manifest(&store, manifest),
@@ -1157,4 +1163,243 @@ fn pkg(store: &Store, data: &DataDir, action: PkgCmd) -> Result<()> {
             Ok(())
         }
     }
+}
+
+
+// ── 文档索引（M3）─────────────────────────────────────────────────────────
+
+#[derive(Subcommand, Debug)]
+enum DocCmd {
+    /// 发现工具旁边的文档并建立索引（默认只列出，加 --yes 才写入）
+    Discover {
+        /// 只处理这个工具（id 或名字）
+        #[arg(long)]
+        tool: Option<String>,
+        /// 处理全部已确认工具
+        #[arg(long)]
+        all: bool,
+        /// 同时抓取 `--help` 输出存成文档
+        #[arg(long)]
+        help_text: bool,
+        /// 真的写入（不加则只预览）
+        #[arg(long)]
+        yes: bool,
+    },
+    /// 列出已索引的文档
+    List {
+        #[arg(long)]
+        tool: Option<String>,
+        #[arg(short, long, default_value_t = 100)]
+        limit: usize,
+    },
+    /// 全文检索文档（跨工具）
+    Search {
+        words: Vec<String>,
+        #[arg(short, long, default_value_t = 20)]
+        limit: usize,
+    },
+    /// 查看文档元数据 + 正文开头
+    Show { id: i64 },
+    /// 打开文档（Windows 用默认程序）
+    Open { id: i64 },
+    /// 删除一篇文档索引
+    Remove { id: i64 },
+}
+
+fn doccmd(store: &Store, data: &DataDir, action: DocCmd) -> Result<()> {
+    match action {
+        DocCmd::Discover {
+            tool,
+            all,
+            help_text,
+            yes,
+        } => doc_discover(store, data, tool, all, help_text, yes),
+        DocCmd::List { tool, limit } => {
+            let tid = match tool {
+                Some(k) => Some(wizard::resolve_tool(store, &k)?.id.unwrap_or(0)),
+                None => None,
+            };
+            let rows = store.list_docs(tid, limit)?;
+            if rows.is_empty() {
+                println!("还没有索引任何文档。用 `toolkit doc discover --all` 试试。");
+                return Ok(());
+            }
+            println!("{:>4}  {:<6} {:<8} {:<10} 标题", "ID", "工具", "类型", "正文");
+            for d in &rows {
+                let has_text = toolkit_discover::docs::read_doc_text(&data.root, d.id).is_some();
+                println!(
+                    "{:>4}  {:<6} {:<8} {:<10} {}",
+                    d.id,
+                    d.tool_id
+                        .map(|t| t.to_string())
+                        .unwrap_or_else(|| "-".into()),
+                    d.kind,
+                    if has_text { "已抽取" } else { "仅登记" },
+                    truncate(&d.title, 40)
+                );
+            }
+            println!("\n共 {} 篇", rows.len());
+            Ok(())
+        }
+        DocCmd::Search { words, limit } => {
+            let mut q = query::parse(&words.join(" "));
+            q.limit = limit;
+            let t0 = std::time::Instant::now();
+            let hits = store.search_docs(&q)?;
+            if hits.is_empty() {
+                println!("(没有命中)");
+            }
+            for h in &hits {
+                println!(
+                    "\n[{}] {} · {}  ({})",
+                    h.doc_id,
+                    truncate(&h.tool_name, 24),
+                    truncate(&h.title, 40),
+                    h.kind
+                );
+                if let Some(snip) = snippet(&data.root, h.doc_id, &words.join(" ")) {
+                    println!("    …{snip}…");
+                }
+            }
+            println!(
+                "\n-- {} 篇，{:.2} ms",
+                hits.len(),
+                t0.elapsed().as_micros() as f64 / 1000.0
+            );
+            Ok(())
+        }
+        DocCmd::Show { id } => {
+            let Some(d) = store.get_doc(id)? else {
+                anyhow::bail!("文档 #{id} 不存在");
+            };
+            println!("标题   {}", d.title);
+            println!("类型   {}   工具 {}", d.kind, d.tool_id.map(|t| t.to_string()).unwrap_or_else(|| "-".into()));
+            println!("位置   {}", d.uri);
+            println!("大小   {}   修改 {}", human_bytes(d.bytes.unwrap_or(0) as u64), d.mtime.map(toolkit_platform::fmt_ms).unwrap_or_else(|| "-".into()));
+            match toolkit_discover::docs::read_doc_text(&data.root, id) {
+                Some(text) => {
+                    println!("──────────────────────────────────────────");
+                    for line in text.lines().take(40) {
+                        println!("{line}");
+                    }
+                    let total = text.lines().count();
+                    if total > 40 {
+                        println!("…（共 {total} 行，只显示前 40 行）");
+                    }
+                }
+                None => println!("\n（这类文档没有抽取正文：PDF/CHM 请用 `doc open` 交给系统程序打开）"),
+            }
+            Ok(())
+        }
+        DocCmd::Open { id } => {
+            let Some(d) = store.get_doc(id)? else {
+                anyhow::bail!("文档 #{id} 不存在");
+            };
+            if d.uri.starts_with("help://") {
+                // --help 抓下来的：直接打印
+                if let Some(text) = toolkit_discover::docs::read_doc_text(&data.root, id) {
+                    print!("{text}");
+                    return Ok(());
+                }
+            }
+            #[cfg(windows)]
+            {
+                std::process::Command::new("cmd")
+                    .args(["/c", "start", "", &d.uri])
+                    .spawn()
+                    .context("调用系统默认程序失败")?;
+                println!("已用系统默认程序打开：{}", d.uri);
+            }
+            #[cfg(not(windows))]
+            {
+                println!("{}", d.uri);
+            }
+            Ok(())
+        }
+        DocCmd::Remove { id } => {
+            store.delete_doc(id)?;
+            let p = data.root.join("docs").join(format!("{id}.txt"));
+            let _ = std::fs::remove_file(p);
+            println!("已删除文档 #{id}");
+            Ok(())
+        }
+    }
+}
+
+fn doc_discover(
+    store: &Store,
+    data: &DataDir,
+    tool: Option<String>,
+    all: bool,
+    help_text: bool,
+    yes: bool,
+) -> Result<()> {
+    // 目标工具集合
+    let mut targets = Vec::new();
+    if let Some(k) = tool {
+        targets.push(wizard::resolve_tool(store, &k)?);
+    } else if all {
+        targets = store.list_confirmed(100_000)?;
+    } else {
+        anyhow::bail!("请用 `--tool <工具>` 指定一个，或用 `--all` 处理全部已确认工具");
+    }
+
+    let mut total_docs = 0u64;
+    let mut total_text = 0u64;
+    let mut with_docs = 0u64;
+    for t in &targets {
+        let cands = toolkit_discover::docs::candidates(t);
+        if cands.is_empty() && !help_text {
+            continue;
+        }
+        with_docs += 1;
+        if !yes {
+            println!("{}（{} 篇候选）", t.name, cands.len());
+            for c in &cands {
+                println!("   {:>8}  {}  {}", c.kind, human_bytes(std::fs::metadata(&c.path).map(|m| m.len()).unwrap_or(0) as u64), c.path.display());
+            }
+            continue;
+        }
+        let st = toolkit_discover::docs::index_tool_docs(store, &data.root, t, false)?;
+        total_docs += st.indexed;
+        total_text += st.text_docs;
+        if help_text {
+            if let Some(_id) = toolkit_discover::docs::index_help_text(store, &data.root, t)? {
+                total_docs += 1;
+                total_text += 1;
+            }
+        }
+        if st.indexed > 0 {
+            println!("{}：索引 {} 篇（可全文检索 {} 篇）", t.name, st.indexed, st.text_docs);
+        }
+    }
+
+    if !yes {
+        println!("\n以上为预览，共 {} 个工具。加 `--yes` 才会写入索引。", with_docs);
+    } else {
+        println!("\n完成：索引 {total_docs} 篇（其中 {total_text} 篇有正文可全文检索）");
+        println!("试试 `toolkit doc search <关键词>`");
+    }
+    Ok(())
+}
+
+/// 从正文里截一段包含关键词的上下文
+fn snippet(data_root: &std::path::Path, doc_id: i64, query: &str) -> Option<String> {
+    let text = toolkit_discover::docs::read_doc_text(data_root, doc_id)?;
+    let needle = query
+        .split_whitespace()
+        .next()
+        .map(|s| s.to_lowercase())
+        .unwrap_or_default();
+    if needle.is_empty() {
+        return None;
+    }
+    let lower = text.to_lowercase();
+    let idx = lower.find(&needle)?;
+    let chars: Vec<char> = text.chars().collect();
+    // 把字节位置换算成字符位置并不精确，这里用近似：按字符比例截取
+    let approx = (idx as f64 / text.len().max(1) as f64 * chars.len() as f64) as usize;
+    let start = approx.saturating_sub(40);
+    let end = (approx + 80).min(chars.len());
+    Some(chars[start..end].iter().collect::<String>().replace('\n', " "))
 }
