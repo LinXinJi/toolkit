@@ -1,0 +1,881 @@
+# Toolkit 使用教程
+
+> 这是一份**从装到用**的完整教程。装完看第 2 章，想立刻上手看第 3 章，
+> 遇到问题查第 9 章 FAQ。所有命令都在 Windows 上实测过。
+
+---
+
+## 目录
+
+1. [它是什么、不是什么](#1-它是什么不是什么)
+2. [安装与部署](#2-安装与部署)
+3. [五分钟上手](#3-五分钟上手)
+4. [三条主线工作流](#4-三条主线工作流)
+5. [命令参考](#5-命令参考)
+6. [搜索语法与排序](#6-搜索语法与排序)
+7. [数据与文件布局](#7-数据与文件布局)
+8. [日常维护](#8-日常维护)
+9. [FAQ 与故障排查](#9-faq-与故障排查)
+10. [已知限制](#10-已知限制)
+
+---
+
+## 1. 它是什么、不是什么
+
+**是什么**：一个「本机所有工具」的索引器 + 启动面板 + 配置文件管家。
+用 SQLite 记住你机器上每个工具在哪、什么版本、干什么用的、配置在哪，全部可检索，
+数据跟着 exe 走（便携），并且**每一条记录都必须经过你确认**才会进入正式库。
+
+**当前能做的**（CLI 全部可用）：
+
+| 能力 | 命令 |
+|---|---|
+| 扫描目录批量发现工具（结果进待确认队列） | `scan` |
+| 向导式手工添加一个工具（7 步逐步确认） | `add` |
+| 审核扫描/AI 产生的草稿 | `review` |
+| 中文/英文检索、按类型/标签/分类过滤 | `search` `list` |
+| 登记配置文件、快照、diff、还原 | `config` |
+| 热备份数据库 | `backup` |
+| 看数据目录/介质/journal 决策 | `doctor` |
+
+**不是**（别期待）：
+
+- ❌ 不是软件安装器/升级器（换机还原在 M2.5，未实现）
+- ❌ 没有图形界面（Tauri GUI 在 M1.5，未实现）
+- ❌ 没有 AI（DeepSeek 接入在 M4，未实现；数据库表已预留）
+- ❌ 不会自动发现注册表/开始菜单里的软件（M2）
+
+> 记住一条设计铁律：**扫描和 AI 都只能产出「待确认草稿」，不会直接进你的库。**
+> 详见 `docs/04-guided-add-and-configs.md`。
+
+---
+
+## 2. 安装与部署
+
+### 2.1 构建（需要 Rust + MSVC）
+
+```powershell
+cd F:\toolkit
+cargo build --release
+```
+
+产物：`target\release\toolkit.exe`，约 **3.8 MB**（SQLite 已静态编进去，无额外依赖）。
+
+### 2.2 便携部署（推荐）
+
+```powershell
+mkdir D:\Toolkit
+copy target\release\toolkit.exe D:\Toolkit\
+D:\Toolkit\toolkit.exe doctor
+```
+
+第一次运行会在 exe 同级建出：
+
+```powershell
+D:\Toolkit\
+├─ toolkit.exe
+└─ data\
+   ├─ toolkit.db        ← 全部数据都在这一个文件里
+   ├─ configs\          ← 配置文件快照
+   ├─ backup\           ← 数据库备份
+   ├─ logs\
+   ├─ icons\            ← 预留（图标提取在 M1.5）
+   └─ pkgs\             ← 预留（离线安装包仓，M2.5）
+```
+
+**整体搬家 = 拷走整个目录**。想放 U 盘就整个拷到 U 盘，插到别的机器直接跑。
+
+### 2.3 数据目录到底用哪个？
+
+判定顺序（先命中先赢，`doctor` 会打印命中的原因）：
+
+| 优先级 | 条件 | 数据目录 | 模式显示 |
+|---|---|---|---|
+| 1 | 环境变量 `TOOLKIT_DATA_DIR` | 该路径 | `overridden`（环境变量） |
+| 2 | 命令行 `--data-dir <路径>` | 该路径 | `overridden`（--data-dir 参数） |
+| 3 | 命令行 `--portable` | `exe同级\data` | `portable`（--portable 参数） |
+| 4 | exe 同级存在 `toolbox.portable` 空文件 | `exe同级\data` | `portable`（存在标记文件） |
+| 5 | exe 目录可写（真写一个探针文件再删） | `exe同级\data` | `portable`（exe 目录可写） |
+| 6 | 以上都不满足 | `%LOCALAPPDATA%\Toolkit` | `installed`（exe 目录不可写…） |
+
+**实用建议**：
+
+- 想强制便携（比如放在 `C:\Program Files` 里但数据要跟 exe 走）→ 在 exe 旁放一个空的 `toolbox.portable` 文件。
+- 想临时用别处的数据（做实验/对比）→ `--data-dir D:\exp1`。
+- 完全隔离测试 → `$env:TOOLKIT_DATA_DIR='D:\exp2'`。
+
+### 2.4 介质自适应（U 盘必看）
+
+`doctor` 的「介质」行会告诉你它选了哪种 journal 模式以及为什么：
+
+```powershell
+D:\Toolkit\toolkit.exe doctor
+```
+```text
+介质       fs=NTFS drive=fixed journal=WAL sync=NORMAL batch=500
+```
+
+| 介质 | journal | 同步级别 | 原因 |
+|---|---|---|---|
+| 本地 NTFS / ReFS | `WAL` | NORMAL | 最快，掉电最多丢最后一个事务 |
+| FAT32 / exFAT | `TRUNCATE` | FULL | WAL 依赖共享内存文件，这些文件系统不支持 |
+| 可移动介质（U 盘，即使是 NTFS） | `TRUNCATE` | FULL | 拔盘不会留下 `-shm` 脏状态 |
+| 网络路径（UNC） | `TRUNCATE` | NORMAL | 会告警"建议把库放本地" |
+
+这个决策**只在打开库时决定一次**，并写进 `meta` 表留痕：
+
+```powershell
+# 查看当初为什么这么选（也可以自己查库）
+python -c "import sqlite3;print(sqlite3.connect(r'D:\Toolkit\data\toolkit.db').execute(\"select key,value from meta where key like 'media%' or key like 'journal%'\").fetchall())"
+```
+
+---
+
+## 3. 五分钟上手
+
+```powershell
+# 0) 确认环境
+.\toolkit.exe doctor
+
+# 1) 加一个工具（走向导，一路回车即可）
+.\toolkit.exe add "C:\Program Files\7-Zip\7zFM.exe"
+
+# 2) 找它
+.\toolkit.exe search 7z
+
+# 3) 扫描一个目录，看看自动发现了什么（结果只是草稿）
+.\toolkit.exe scan "C:\Program Files\7-Zip"
+
+# 4) 草稿不会出现在搜索里 —— 去审核
+.\toolkit.exe review
+
+# 5) 看统计
+.\toolkit.exe stats
+```
+
+第 1 步的输出长这样（每一步都可 `b` 返回、`q` 取消）：
+
+```text
+── 步骤 2/7 · PE 静态信息（只读，来自文件头，不执行程序）──
+   架构 / 子系统   x64 / gui
+   版本（资源）    24.08
+   产品名          7-Zip
+   文件描述        7-Zip File Manager
+   厂商            Igor Pavlov
+   Authenticode    有签名
+   头部指纹        9f3c1e...
+   依据：这些值直接读自 PE 资源，不是猜的。
+[Enter] 接受默认 · 输入新值覆盖 · b 返回 · q 取消
+版本号（留空=采用上面的值，可手改）  ›
+```
+
+---
+
+## 4. 三条主线工作流
+
+### 工作流 A：精心添加一个工具（向导 7 步）
+
+适合：你想彻底搞清楚这个工具的一切，或者想同时登记它的配置文件。
+
+```powershell
+.\toolkit.exe add "D:\Tools\flasher\flasher.exe" --name "烧录工具"
+```
+
+逐步说明每步在干什么、该输入什么：
+
+| 步 | 标题 | 你要做什么 | 直接回车的效果 |
+|---|---|---|---|
+| 1 | 确认路径 | 看路径/大小/是否已存在 | 保持当前路径 |
+| 2 | PE 静态信息 | 看架构、GUI/CLI、版本、签名、指纹；只想改版本就在这里输入 | 采用 PE 里的版本 |
+| 3 | 名称与描述 | 选"文件名"还是"产品名"作显示名；可写一句话描述 | 用文件名作名称 |
+| 4 | 类型与启动方式 | 类型（exe/cli/script/…）、启动参数、工作目录、是否经 shell | 全用当前值；结束时会打印**完整将执行的命令行** |
+| 5 | 分类/标签/长描述 | 都可留空 | 全空 |
+| 6 | 配置文件登记 | 逐个决定候选配置要不要登记（**默认 n**）；也可手输一个路径 | 全不登记 |
+| 7 | 最终预览 | 看完整记录 + 副作用清单；`y` 才写库 | 先问"是否拍初始快照"，再问"确认写入" |
+
+第 7 步的预览是这样的：
+
+```text
+   ┌─ tools ────────────────────────────────────────────
+   │ 名称      烧录工具
+   │ 类型      cli
+   │ 版本      1.0.3（来源 pe）
+   │ 架构      x64 / console
+   │ 路径      D:\Tools\flasher\flasher.exe
+   │ 启动      D:\Tools\flasher\flasher.exe
+   │ 确认状态  confirmed（你正在确认的就是它）
+   ├─ tool_configs ────────────────────────────────────
+   │ D:\Tools\flasher\settings.json  同目录配置文件
+   └────────────────────────────────────────────────────
+
+   将产生的副作用：
+     · tools 插入/更新 1 条
+     · tool_configs 1 条
+     · data/configs/ 下创建 1 个快照目录
+确认写入？(y/n) [n]  ›
+```
+
+**任何时候按 `q` 取消，一个字节都不会写库。**（实测：取消后 `doctor` 里条数不变。）
+
+不想被问、明确知道自己要什么时，跳过向导：
+
+```powershell
+.\toolkit.exe add "D:\Tools\flasher\flasher.exe" --yes --version 1.0.3 --desc "SPI Flash 烧录" 
+```
+
+---
+
+### 工作流 B：批量纳入已装软件（扫描 → 审核 → 整理）
+
+适合：新机器、或者你想把 `C:\Program Files` 里那堆东西一次性收进来。
+
+**第 1 步：先干跑看规模**（不写库，几秒）：
+
+```powershell
+.\toolkit.exe scan "C:\Program Files" --dry-run
+```
+```text
+C:\Program Files    seen 42812  tools 718  cached 0  1802 ms
+合计 42812 个文件 → 探测 718（跳缓存 0）→ 工具 718，失败 1，耗时 1802 ms
+吞吐 398 探测/秒
+```
+
+**第 2 步：真扫（结果全部是草稿）**：
+
+```powershell
+.\toolkit.exe scan "C:\Program Files" "C:\Program Files (x86)"
+```
+```text
+库内：已确认 0 条 / 待确认 1717 条
+草稿不会出现在搜索结果里 —— 用 `toolkit review` 逐条确认。
+```
+
+**第 3 步：确认它们是"看不见"的**：
+
+```powershell
+.\toolkit.exe search 7zip     # (无结果) —— 因为还没审核
+.\toolkit.exe doctor          # 工具数  已确认 0 / 待确认 1717
+```
+
+**第 4 步：审核**。逐条过：
+
+```powershell
+.\toolkit.exe review
+```
+```text
+待确认 1717 条。逐条决定：a 确认 / r 拒绝 / s 跳过 / e 改名后确认 / A 全部确认 / R 全部拒绝 / q 退出
+
+[1/1717] 7zFM
+   版本 24.08   x64/gui   7-Zip File Manager   scan:C:\Program Files
+   路径 C:\Program Files\7-Zip\7zFM.exe
+   › [a/r/s/e/A/R/q]
+```
+
+按键含义：
+
+| 键 | 作用 |
+|---|---|
+| `a` | 确认这一条 → 进入正式库，立刻可搜 |
+| `r` | 拒绝 → 打上墓碑，**以后重扫不会再冒出来** |
+| `s` / 其他 | 跳过这一条（仍是待确认） |
+| `e` | 改个名字再确认（不想改就直接回车） |
+| `A` | 确认**从当前这条开始的所有剩余**（当前批次） |
+| `R` | 拒绝**从当前这条开始的所有剩余** |
+| `q` | 退出，已处理的保留 |
+
+想只审某一批：
+
+```powershell
+.\toolkit.exe review --source "scan:C:\Program Files\7-Zip"
+```
+
+想全部放行（比如扫的是你自己完全信任的目录）：
+
+```powershell
+.\toolkit.exe review --accept-all --source "scan:D:\MyTools"
+```
+
+**第 5 步：整理**。确认后就能搜到、能过滤：
+
+```powershell
+.\toolkit.exe search "解压"
+.\toolkit.exe search "kind:cli git"
+.\toolkit.exe list -l 50
+```
+
+> **扫描的两个重要行为**
+> 1. 已确认的工具**重扫不会被打回草稿**（`UPDATE` 不碰确认状态）。
+> 2. 拒绝的工具是**墓碑**：重扫同目录不会重新入队。想反悔，得先删记录（见 §8.3）。
+
+---
+
+### 工作流 C：管理配置文件（这才是"改坏了能救回来"）
+
+以一个真实的场景走完：登记 → 快照 → 手滑改坏 → 看差异 → 还原 → 撤销还原。
+
+**1) 先看它可能在哪**（只读，不写库）：
+
+```powershell
+.\toolkit.exe config candidates 7zFM
+```
+```text
+候选（只读，未写入；用 `toolkit config add 7zFM <路径>` 登记）：
+  C:\Users\me\AppData\Roaming\7-Zip\7zFM.ini  [file] 用户目录下的约定位置
+```
+
+**2) 登记**（工具参数可以是 id 也可以是名字）：
+
+```powershell
+.\toolkit.exe config add 7zFM "C:\Users\me\AppData\Roaming\7-Zip\7zFM.ini" --label "7-Zip 界面设置"
+```
+```text
+已登记 配置 #1 → C:\Users\me\AppData\Roaming\7-Zip\7zFM.ini（file / ini）
+拍首张快照：toolkit config snapshot 1
+```
+
+**3) 拍个基线快照**：
+
+```powershell
+.\toolkit.exe config snapshot 1 --note "已知良好的状态"
+```
+```text
+已创建快照 #1 812 字节 → data/configs/9f3c1e.../1/snap-1795747979-manual.bak
+```
+
+**4) 预览内容**（敏感文件自动掩码）：
+
+```powershell
+.\toolkit.exe config show 1
+```
+```text
+路径   C:\Users\me\AppData\Roaming\7-Zip\7zFM.ini
+类型   file   格式 ini   大小 812 B
+──────────────────────────────────────────
+[7-Zip]
+...
+api_key = ****（已掩码）
+```
+
+要真的看明文得显式加 `--raw`：
+
+```powershell
+.\toolkit.exe config show 1 --raw
+```
+
+**5) 假设你手滑改坏了某个值**，然后看差异：
+
+```powershell
+.\toolkit.exe config diff 1
+```
+```text
+--- 快照#1
++++ 当前
+@@ -3,7 +3,7 @@
+ [7-Zip]
+-Lang=zh-CN
++Lang=xx-XX
+```
+
+**6) 还原**：
+
+```powershell
+.\toolkit.exe config restore 1 1
+```
+```text
+将把 C:\Users\me\...\7zFM.ini 还原到 快照#1（2026-11-27 03:06:40Z / 812 字节）
+已还原到 C:\Users\me\...\7zFM.ini
+写入 1 个文件
+还原前的状态已备份为 快照#2（可用它撤销本次还原）
+```
+
+**7) 还原错了也能退回去**——用刚生成的 `快照#2`：
+
+```powershell
+.\toolkit.exe config restore 1 2
+```
+
+> **核心安全机制**：任何 `restore` 之前都会自动给"当前状态"拍一张 `pre_restore` 快照。
+> 所以还原操作天然可逆，不会出现"救回来又丢了当下"的情况。
+
+**查看所有快照**：
+
+```powershell
+.\toolkit.exe config snapshots 1
+```
+```text
+  ID  时间                  原因           字节  说明
+   2  2026-11-27 03:06:41Z  pre_restore      812  还原前自动备份
+   1  2026-11-27 03:06:40Z  manual           812  已知良好的状态
+```
+
+**目录型配置也支持**（比如整个 `%APPDATA%\Foo` 目录）：
+
+```powershell
+.\toolkit.exe config add mytool "C:\Users\me\AppData\Roaming\Foo" --label "整个配置目录"
+```
+
+---
+
+## 5. 命令参考
+
+全局参数（任何子命令都能用，放在子命令前后都行）：
+
+| 参数 | 说明 |
+|---|---|
+| `--data-dir <DIR>` | 指定数据目录 |
+| `--portable` | 强制便携模式 |
+| `-v` / `-vv` | `info` / `debug` 日志（输出到 stderr） |
+| `-V` | 版本号 |
+
+---
+
+### `doctor` — 先看它
+
+```powershell
+.\toolkit.exe doctor
+```
+```text
+数据目录   D:\Toolkit\data
+模式       portable（exe 目录可写）
+数据库     D:\Toolkit\data\toolkit.db
+库大小     1.7 MB（page_size=8192 journal=wal）
+介质       fs=NTFS drive=fixed journal=WAL sync=NORMAL batch=500
+卷序列号   4E400A5F
+schema     v3
+db_uuid    46a7e4606d344cc9ea21ac9b
+只读       否
+工具数     已确认 1002 / 待确认 0
+告警       无
+```
+
+**怎么读**：
+
+- `模式` → 数据到底在哪、为什么（括号里是判定原因）
+- `journal=wal` vs `truncate` → 介质决策（U 盘上变成 TRUNCATE 是正常的）
+- `db_uuid` → 数据库身份，**每次启动都不会变**；换机/合并时用来分辨来源
+- `告警` → 非空时一定要看（网络盘、只读、journal 与期望不符）
+
+---
+
+### `add` — 添加工具
+
+```powershell
+.\toolkit.exe add <路径> [--name N] [--version V] [--desc D] [--yes]
+```
+
+| 参数 | 说明 |
+|---|---|
+| `--name` | 预设显示名（向导里作为默认值；带 `--yes` 时直接写入） |
+| `--version` | 仅 `--yes` 模式生效 |
+| `--desc` | 仅 `--yes` 模式生效 |
+| `--yes` | 跳过向导，直接写库（**明确知道自己在做什么时才用**） |
+
+不带 `--yes` = 走 7 步向导（见工作流 A）。
+
+---
+
+### `review` — 审核草稿
+
+```powershell
+.\toolkit.exe review [--source <过滤串>] [--accept-all]
+```
+
+| 参数 | 说明 |
+|---|---|
+| `--source` | 只处理来源包含该串的（例：`"scan:C:\Windows"`） |
+| `--accept-all` | 不交互，全部确认 |
+
+交互键：`a` 确认 / `r` 拒绝 / `s` 跳过 / `e` 改名后确认 / `A` 剩余全确认 / `R` 剩余全拒绝 / `q` 退出。
+
+---
+
+### `scan` — 扫描目录
+
+```powershell
+.\toolkit.exe scan <目录...> [-d 深度] [-f] [--dry-run] [--env]
+```
+
+| 参数 | 说明 |
+|---|---|
+| `-d, --depth N` | 递归深度；`1` = 只看直接子项 |
+| `-f, --force` | 忽略指纹缓存，全部重新探测 |
+| `--dry-run` | 只统计，不写库（**调性能/看规模先跑这个**） |
+| `--env` | 按 PATH 目录处理（自动 `depth=1`） |
+
+**认哪些文件**：`.exe` `.com` `.bat` `.cmd` `.ps1`
+**跳过哪些目录**：`WinSxS`、`$RECYCLE.BIN`、`System Volume Information`、`node_modules`、`.git`、`Installer`
+
+**会做什么**：读 PE 头 → 拿架构/子系统/版本资源/厂商/签名 → 前 64KB 算指纹 → 全部写为 `pending` 草稿。
+**不会做什么**：不执行程序、不写注册表、不读非 PE 内容。
+
+**增量原理**：`file_cache` 表记 `(size, mtime)`，两样都没变就跳过探测。实测 14 万文件二次扫描 7.5 秒、0 次探测。
+
+---
+
+### `search` — 检索
+
+```powershell
+.\toolkit.exe search [词...] [-l 20]
+```
+```text
+   ID  类型       版本         名称                           路径
+   75  cli      10.0.26100.9818 cmd                        C:\Windows\System32\cmd.exe
+-- 1 条，5.46 ms
+```
+
+> 最后那行 `-- N 条，X ms` 走的是 **stderr**（所以 `> out.txt` 不会把它写进文件）。
+> 只统计**已确认**的工具；草稿要审核后才搜得到。
+
+语法详见第 6 章。
+
+---
+
+### `list` — 按常用度列出
+
+```powershell
+.\toolkit.exe list [-l 30]
+```
+
+排序按 `use_score`（启动频率 + 新近度衰减）。目前启动记录只能通过程序内置接口写入，
+`launch` 命令会在 M2（启动器）一起上线，届时用得多的工具会自动往上浮。
+
+---
+
+### `config` — 配置文件管理
+
+```powershell
+.\toolkit.exe config <子命令>
+```
+
+| 子命令 | 用法 | 说明 |
+|---|---|---|
+| `add` | `config add <工具> <路径> [--label L] [--sensitive]` | 登记配置；工具可写 id 或名字 |
+| `list` | `config list [工具]` | 不写工具时列出所有已确认工具的配置 |
+| `show` | `config show <id> [--raw]` | 预览；敏感内容默认掩码 |
+| `snapshot` | `config snapshot <id> [--note N]` | 立即拍快照 |
+| `snapshots` | `config snapshots <id>` | 列出快照 |
+| `diff` | `config diff <id> [--from A] [--to B]` | 默认：最近快照 → 当前 |
+| `restore` | `config restore <id> <快照号>` | 还原（**先自动备份当前**） |
+| `candidates` | `config candidates <工具>` | 猜配置位置，只读不写 |
+
+**敏感判定规则**（命中任一即标敏感，之后 `show`/`diff` 一律掩码、不进导出包）：
+
+- 扩展名：`.pem .key .pfx .p12 .kdbx .jks .keystore .ppk`
+- 文件名切段后命中：`key token secret credential password passwd auth apikey private session license`
+- 文件名以 `.env` 开头，或叫 `id_rsa` / `id_ed25519` / `netrc`
+- 路径含 `.ssh` `.aws` `.gnupg` `.kube`
+- **文件内容**前 4KB 含 `api_key / apikey / access_token / secret / password / authorization / begin private key` 等
+
+**快照策略**：每个配置保留最近 **20** 个；单文件 **> 8MB** 拒拍（只提示，不报错中断）。
+
+---
+
+### `backup` — 热备份
+
+```powershell
+.\toolkit.exe backup [输出路径]
+```
+
+默认写到 `data\backup\toolkit-<毫秒时间戳>.db`。用的是 `VACUUM INTO`，**运行中也能安全备份**（一致性快照）。
+备份出来的文件可以直接当库用：
+
+```powershell
+mkdir D:\restore-test
+copy data\backup\toolkit-1795743812144.db D:\restore-test\toolkit.db
+.\toolkit.exe --data-dir D:\restore-test stats
+```
+
+---
+
+### `stats` — 概览
+
+```powershell
+.\toolkit.exe stats
+```
+```text
+工具总数   1002（已确认）
+待确认     1717（草稿，不在列表/搜索里）   ← 有草稿时才显示这行
+星标       0
+失效       0
+启动记录   0
+按类型:
+  exe        1000
+  cli        2
+```
+
+---
+
+### `demo` — 造测试数据
+
+```powershell
+.\toolkit.exe demo -c 50000
+```
+```text
+写入 50000 条 → 库内共 50000 条，耗时 6368 ms（7852 条/秒）
+  检索 解压             命中 100  21.92 ms
+  检索 串口调试           命中 100  12.18 ms
+  检索 git            命中 100  9.09 ms
+```
+
+用来验证写入/检索性能，或干脆拿它当搜索的练手数据。**注意：它会真的写进库里。**
+
+---
+
+### `reset` — 清空（危险）
+
+```powershell
+.\toolkit.exe reset --yes
+```
+
+只清 `tools`/`tools_fts`/`launches`，不动 `settings` 和配置文件登记表（外键会级联删掉配置登记）。
+日常清理请用 `review` 的 `r`（拒绝）而不是 `reset`。
+
+---
+
+## 6. 搜索语法与排序
+
+### 6.1 过滤前缀
+
+| 前缀 | 含义 | 例子 |
+|---|---|---|
+| `tag:` / `t:` | 标签 | `tag:dev` |
+| `kind:` / `k:` | 类型（exe/cli/script/shortcut/msix/url/plugin） | `kind:cli` |
+| `cat:` / `category:` | 分类名 | `cat:开发` |
+| `status:` / `st:` | 状态（ok/missing/moved/locked） | `status:missing` |
+| `review:` / `rv:` | 确认状态（pending/confirmed/rejected/all） | `review:pending` |
+| `fav:` / `favorite:` / `星标:` | 只看星标 | `fav:1` |
+
+可以混着写，剩下的词都当自由词：
+
+```powershell
+.\toolkit.exe search "git kind:cli tag:dev"
+.\toolkit.exe search "解压 fav:1"
+.\toolkit.exe search "review:pending"          # 在草稿里搜（等于预览待审内容）
+```
+
+不认识的 `前缀:值` 不会被吞掉，会当普通词处理（所以 `http://x.co/a` 照样能搜）。
+
+### 6.2 中文怎么搜的（重要）
+
+中文按**相邻两字切片（bigram）**建索引。所以：
+
+| 你搜 | 能命中 | 说明 |
+|---|---|---|
+| `解压` | 「好用的解压工具」 | 2 字就能命中，这是最初设计的核心场景 |
+| `压` | 含「压」的所有条目 | 单字也能用，但会宽 |
+| `解压工` | 只要包含 `解压` 或 `压工` 之类的条目 | 多字查询按 bigram **OR** 扩召回，再靠排序收敛 |
+| `7z` | 含 7z 的条目 | 英文/数字是**整词 AND**，精度高 |
+
+**为什么是 OR**：`解压好的工具` 只包含 `解压` 这一个 bigram，用 AND 会漏掉它。
+精度交给排序（见下）。
+
+混合查询的例子：`解压工具0000` → 生成 `"0000" AND ("解压" OR "压工" OR "工具")`，
+所以能精确锁定那一条，而不是把所有解压类工具都倒出来。
+
+### 6.3 排序规则
+
+依次比较：
+
+1. **名称精确匹配**（搜 `git` 时 `git` 排在 `GitHub Desktop` 前）
+2. **名称包含**关键词
+3. **bm25 相关度**（权重：名称 10 / 名称分词 6 / 短描述 3 / 长描述 1 / 厂商 1 / 标签 1）
+4. **使用度** `use_score`（启动频率的对数 + 30 天半衰期的最近度）
+5. 名称字典序
+
+---
+
+## 7. 数据与文件布局
+
+### 7.1 目录
+
+| 路径 | 作用 | 能删吗 |
+|---|---|---|
+| `data\toolkit.db` | 全部结构化数据 | ❌ 删了等于重来 |
+| `data\configs\<uid>\<config_id>\` | 配置快照 | ⚠️ 删了就没法还原历史 |
+| `data\backup\` | `backup` 命令产物 | ✅ 可删旧的 |
+| `data\icons\` | 预留（M1.5 存图标 PNG） | ✅ |
+| `data\pkgs\` | 预留（M2.5 离线安装包） | ✅ |
+| `data\logs\` | 预留 | ✅ |
+
+### 7.2 数据库里有什么（schema v3）
+
+| 表 | 内容 |
+|---|---|
+| `tools` | 工具主表（含 `review_state`、`source`、`head_hash`、`version_src`…） |
+| `tools_fts` | 全文索引（contentless，省一半空间） |
+| `roots` | 扫描过的根目录（含 `volume_id`，将来盘符漂移用） |
+| `file_cache` | 增量扫描指纹 `(path_key, size, mtime)` |
+| `scans` | 每次扫描的统计与进度留痕 |
+| `tool_configs` | 配置文件登记 |
+| `config_snapshots` | 快照元数据（文件本体在 `data/configs`） |
+| `settings` | 键值设置 |
+| `launches` | 启动历史（启动器 M2 上线后开始有数据） |
+| `docs` / `docs_fts` | 文档索引（M3） |
+| `install_sources` / `artifacts` / `restore_runs` / `restore_items` / `hosts` / `profiles` | 换机还原（M2.5，表已就绪） |
+| `ai_cache` / `ai_usage` | AI 缓存与用量（M4，表已就绪） |
+| `meta` / `migrations` | 库身份、介质决策、迁移记录 |
+
+### 7.3 直接查库（可选）
+
+```powershell
+python -c "import sqlite3;d=sqlite3.connect(r'D:\Toolkit\data\toolkit.db');print(d.execute('select name,version,arch,kind,review_state,source from tools limit 10').fetchall())"
+```
+
+字段含义速查：
+
+- `review_state`：`pending` / `confirmed` / `rejected`
+- `source`：`scan:<路径>` / `wizard` / `manual`
+- `version_src`：`pe`（读自文件）/ `manual`（你填的）/ `ai`（M4）
+- `head_hash`：前 64KB 的 blake3 前 128 位，用于识别"同一程序装了多份"
+- `use_score`：排序权重，由启动历史算出来
+
+---
+
+## 8. 日常维护
+
+### 8.1 定期重扫（增量很快，建议随手做）
+
+```powershell
+.\toolkit.exe scan "C:\Program Files" "D:\Tools"
+```
+
+没变化的部分直接跳过，14 万文件约 7 秒。
+
+### 8.2 备份
+
+```powershell
+.\toolkit.exe backup
+```
+
+建议节奏：改了大批数据（比如审完 1000 条草稿）后备份一次。
+便携用户直接拷 `data\backup\*.db` 到别处即可。
+
+### 8.3 撤销"拒绝"（墓碑）
+
+`review` 里按 `r` 拒绝的记录会保留在库里（这样重扫不会又冒出来）。想反悔：
+
+```powershell
+# 找到它的 id
+python -c "import sqlite3;d=sqlite3.connect(r'D:\Toolkit\data\toolkit.db');print(d.execute(\"select id,name from tools where review_state='rejected'\").fetchall())"
+```
+
+目前还没有 CLI 命令改回 pending（会加），临时办法是直接改库：
+
+```powershell
+python -c "import sqlite3;d=sqlite3.connect(r'D:\Toolkit\data\toolkit.db');d.execute(\"update tools set review_state='pending' where id=123\");d.commit()"
+```
+
+然后 `review` 就能看到它了。
+
+### 8.4 换机 / 迁移
+
+```powershell
+# 老机：整个目录拷走即可（便携模式）
+robocopy D:\Toolkit E:\Toolkit /E
+
+# 新机：直接运行
+E:\Toolkit\toolkit.exe doctor
+```
+
+如果新机盘符不同、工具路径全变了，目前需要重新扫描（盘符漂移自动重定位在 M2）。
+
+---
+
+## 9. FAQ 与故障排查
+
+**Q1：搜不到中文？**
+先确认那条工具是**已确认**状态（`doctor` 看"待确认"数）。草稿不进搜索。
+再看长度：单字可以搜到但很宽，2 字以上才是最佳区间。
+
+**Q2：扫描很慢 / 卡在某目录？**
+先 `--dry-run` 分辨是"遍历慢"还是"写库慢"：
+
+```powershell
+.\toolkit.exe scan "C:\Program Files" --dry-run
+```
+
+- dry-run 也慢 → 文件系统/杀软实时扫描（首次触碰 4 万条目可能从 2 秒变 65 秒，属冷缓存效应）
+- dry-run 快、真扫慢 → 看 `-v` 日志里的"批量提交完成 ms="，判断是不是磁盘/AV 在拦写入
+
+**Q3：`data\` 里出现 `toolkit.db-wal` / `-shm`，能删吗？**
+程序正常退出后它们会自动清理。**程序运行时绝不能删**。如果崩溃后残留且打不开库，
+先把库和这两个文件一起备份，再试 `doctor`（它会做 quick_check 并告警）。
+
+**Q4：U 盘拔了，库坏了？**
+`doctor` 的"告警"会提示 quick_check 异常。用最近的备份恢复：
+
+```powershell
+copy data\backup\<最新>.db data\toolkit.db
+```
+
+这也是为什么 U 盘上 journal 会自动降级成 TRUNCATE + FULL —— 尽量降低这种概率，但不能完全避免，
+所以**插着 U 盘用的时候别硬拔**。
+
+**Q5：`scan` 报"失败 N 个文件"？**
+多为 `C:\Program Files\WindowsApps` 之类无权限目录，属正常。失败的文件**不会**写进指纹缓存，
+下次扫描会重试。
+
+**Q6：PowerShell 里中文输出乱码？**
+先 `chcp 65001`，或设置：
+
+```powershell
+[Console]::OutputEncoding = [System.Text.Encoding]::UTF8
+```
+
+**Q7：`add` 卡住不动？**
+不带 `--yes` 时它是交互向导，等你在等输入。非交互环境（管道/CI）里 EOF 会被当成"取消"，
+一个字节都不写。脚本化请用 `add ... --yes`。
+
+**Q8：`config show` 为什么看不到真实值？**
+被判定为含机密，自动掩码。确认周围没人再看明文：`config show 1 --raw`。
+
+**Q9：快照太大 / 占空间？**
+单文件 > 8MB 会拒拍（只提示）。每个配置最多 20 个快照，超出自动淘汰最旧的。
+想手工清理：删 `data\configs\<uid>\<config_id>\` 下的旧 `.bak` 文件（DB 记录会残留但无害）。
+
+**Q10：`config add` 报"匹配不唯一"？**
+工具名撞了，用 id 指定：
+
+```powershell
+.\toolkit.exe config add 123 "D:\path\to\config.ini"
+```
+
+工具 id 从 `search`/`list` 输出的第一列取。
+
+---
+
+## 10. 已知限制
+
+| 限制 | 影响 | 计划 |
+|---|---|---|
+| 无 GUI | 只有 CLI | M1.5（Tauri 2，工具型三栏深色界面） |
+| 无 AI | 描述/分类/配置候选全靠规则 | M4（DeepSeek，只产"建议草稿"） |
+| 无换机还原 | 换机后要重新扫描 | M2.5（表已就绪） |
+| 无启动命令 | 能索引不能启动 | M2（`launch` + LaunchSpec 全类型） |
+| 无注册表/开始菜单发现 | 只能扫目录 | M2 |
+| 无图标 | 列表没有图标 | M1.5 |
+| WindowsApps 读不到 | 部分 UWP 应用扫不到 | 系统权限所限，M2 用 AppX API 单独处理 |
+| 无 WebView2 则 GUI 不可用 | 便携环境可能缺 | M1.5 提供 bootstrapper + 离线版两个产物 |
+| 中文单字搜索较宽 | 召回多但排序仍可用 | 后续可加拼音首字母索引 |
+
+---
+
+## 附录 A：退出码
+
+| 码 | 含义 |
+|---|---|
+| 0 | 成功（`review` 里有拒绝项也算成功） |
+| 1 | 业务失败（路径不存在、快照缺失、匹配不唯一等，stderr 有原因） |
+| 2 | `scripts\smoke.ps1` 找不到可执行文件 |
+
+## 附录 B：术语
+
+| 词 | 含义 |
+|---|---|
+| 草稿 / pending | 扫描或 AI 生成、尚未被你确认的记录，不进列表/搜索 |
+| 确认 / confirmed | 你点头过的正式记录 |
+| 墓碑 / rejected | 你明确拒绝的记录，保留是为了防止重扫又冒出来 |
+| 指纹 | `(size, mtime)`，用于增量扫描跳过未变化文件 |
+| 头部指纹 | 文件前 64KB 的 blake3，用于识别重复安装 |
+| 快照 | 配置文件的某一时刻副本，存在 `data\configs\` |
+| 章 `pre_restore` | 还原操作前自动生成的安全快照 |

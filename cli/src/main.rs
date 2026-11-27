@@ -229,7 +229,10 @@ fn doctor(store: &Store, data: &DataDir) -> Result<()> {
 
 fn stats(store: &Store) -> Result<()> {
     let s = store.stats()?;
-    println!("工具总数   {}", s.total);
+    println!("工具总数   {}（已确认）", s.total);
+    if s.pending > 0 {
+        println!("待确认     {}（草稿，不在列表/搜索里）", s.pending);
+    }
     println!("星标       {}", s.favorites);
     println!("失效       {}", s.missing);
     println!("启动记录   {}", s.launches);

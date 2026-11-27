@@ -123,13 +123,21 @@ impl DataDir {
         self.root.join("pkgs")
     }
 
-    /// 建好所有子目录（幂等）
+    /// 配置文件快照根目录（docs/04 §5.3）
+    pub fn configs_dir(&self) -> PathBuf {
+        self.root.join("configs")
+    }
+
+    /// 建好所有子目录（幂等）。
+    /// 一次性建齐，让"数据目录长什么样"和文档/教程一致，也省掉后续各处 create_dir_all。
     pub fn ensure(&self) -> io::Result<()> {
         for d in [
             self.root.clone(),
             self.icons_dir(),
             self.logs_dir(),
             self.backup_dir(),
+            self.configs_dir(),
+            self.pkgs_dir(),
         ] {
             fs::create_dir_all(&d)?;
         }

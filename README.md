@@ -6,6 +6,7 @@
 - 方案：[docs/01-plan.md](docs/01-plan.md)
 - 换机还原：[docs/02-restore-and-provisioning.md](docs/02-restore-and-provisioning.md)
 - 实现笔记与实测基线：[docs/03-implementation-notes.md](docs/03-implementation-notes.md)
+- **使用教程**：[docs/06-tutorial.md](docs/06-tutorial.md)
 - **验收清单**：[docs/05-acceptance.md](docs/05-acceptance.md)
 - 受控导入与配置管理设计：[docs/04-guided-add-and-configs.md](docs/04-guided-add-and-configs.md)
 
@@ -56,7 +57,7 @@ WSL 下也可直接用 `cargo.exe`（Windows 目标），产物在 `target/relea
 5. exe 目录可写（默认，U 盘解压即用的情形）
 6. 兜底 `%LOCALAPPDATA%\Toolkit`
 
-```
+```text
 Toolkit.exe
 toolbox.portable        # 可选标记
 data/
@@ -81,7 +82,7 @@ powershell -ExecutionPolicy Bypass -File scripts\smoke.ps1
 
 ## 结构
 
-```
+```text
 crates/platform   便携模式判定 + 介质自适应（无第三方依赖）
 crates/core       领域模型 + 中文 bigram 分词 + 检索 DSL（不依赖 tauri/sqlite）
 crates/probe      PE 头解析 + VS_VERSIONINFO 读取（只读必要字节）

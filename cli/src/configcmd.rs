@@ -137,8 +137,9 @@ fn list(store: &Store, tool_key: Option<&str>) -> Result<()> {
         println!("(没有登记的配置)");
         return Ok(());
     }
+    // 注意：中文按双宽显示，表头宽度要比数据列小「汉字数×1」才能对齐
     println!(
-        "{:>4}  {:<6} {:<7} {:<10} {:<8} 路径",
+        "{:>4}  {:<4} {:<5} {:<8} {:<8} 路径",
         "ID", "工具", "类型", "格式", "状态"
     );
     for c in configs {
@@ -202,12 +203,12 @@ fn snapshots(store: &Store, id: i64) -> Result<()> {
         return Ok(());
     }
     println!(
-        "{:>4}  {:<20}  {:<12} {:>10}  说明",
+        "{:>4}  {:<18}  {:<9} {:>5}  说明",
         "ID", "时间", "原因", "字节"
     );
     for s in snaps {
         println!(
-            "{:>4}  {:<20}  {:<12} {:>10}  {}",
+            "{:>4}  {:<18}  {:<11} {:>7}  {}",
             s.id.unwrap_or(0),
             toolkit_platform::fmt_ms(s.taken_at),
             s.reason.as_str(),
