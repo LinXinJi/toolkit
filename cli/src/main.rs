@@ -114,6 +114,13 @@ enum Cmd {
         /// 工具 id 或名字
         tool: String,
     },
+    /// 提取并保存某工具的图标（排查"为什么没图标"用）
+    Icon {
+        /// 工具 id 或名字
+        tool: String,
+        /// 输出路径，默认写到 data/icons/<uid>.bmp
+        out: Option<PathBuf>,
+    },
     /// 换机还原：生成计划 / 执行安装
     Restore {
         /// 只处理名字/路径匹配该串的工具
@@ -236,6 +243,7 @@ fn main() -> Result<()> {
             dry_run,
         } => launch(&store, &tool, args, capture, dry_run),
         Cmd::Sources { tool } => sources(&store, &tool),
+        Cmd::Icon { tool, out } => icon(&store, &data, &tool, out),
         Cmd::Restore {
             only,
             tier,
@@ -380,8 +388,8 @@ fn add(
     store.upsert_one(tool)?;
     let got = store.get_by_path_key(&key)?.context("写入后读取失败")?;
     println!(
-        "已登记 #{:?} {} v{} — {}",
-        got.id,
+        "已登记 #{} {} v{} — {}",
+        got.id.map(|i| i.to_string()).unwrap_or_else(|| "-".into()),
         got.name,
         got.version.unwrap_or_else(|| "-".into()),
         got.path.unwrap_or_default()
@@ -925,5 +933,36 @@ fn import_manifest(store: &Store, path: PathBuf) -> Result<()> {
             println!("  · {n}");
         }
     }
+    Ok(())
+}
+
+
+// ── 图标提取（M1.5b）──────────────────────────────────────────────────────
+
+fn icon(store: &Store, data: &DataDir, key: &str, out: Option<PathBuf>) -> Result<()> {
+    if !toolkit_platform::icon::SUPPORTED {
+        anyhow::bail!("当前平台不支持图标提取（仅 Windows）");
+    }
+    let tool = wizard::resolve_tool(store, key)?;
+    let path = tool
+        .path
+        .clone()
+        .map(PathBuf::from)
+        .filter(|p| p.is_file())
+        .ok_or_else(|| anyhow::anyhow!("该工具没有可读取的本地文件（UWP/商店应用不提取图标）"))?;
+
+    let bytes = toolkit_platform::icon::extract_bmp(&path, 32)
+        .ok_or_else(|| anyhow::anyhow!("提取失败：{}", path.display()))?;
+    let target = out.unwrap_or_else(|| data.icons_dir().join(format!("{}.bmp", tool.uid)));
+    if let Some(parent) = target.parent() {
+        std::fs::create_dir_all(parent)?;
+    }
+    std::fs::write(&target, &bytes)?;
+    println!(
+        "已提取 {} 的图标 → {}（{} 字节，32×32 BMP，已预乘深色底）",
+        tool.name,
+        target.display(),
+        bytes.len()
+    );
     Ok(())
 }

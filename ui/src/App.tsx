@@ -1,11 +1,14 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useVirtualizer } from "@tanstack/react-virtual";
+import { listen } from "@tauri-apps/api/event";
 import {
   api,
   humanBytes,
+  PROGRESS_EVENT,
   type EnvInfo,
   type Kind,
   type LaunchReport,
+  type Progress,
   type Tool,
   type ToolSummary,
 } from "./api";
@@ -24,6 +27,53 @@ const KIND_LABEL: Record<Kind, string> = {
   plugin: "其它",
 };
 
+/** 图标缓存：id → blob URL（null 表示确认没有图标，避免反复请求） */
+const iconCache = new Map<number, string | null>();
+
+function bytesOf(buf: ArrayBuffer | Uint8Array): Uint8Array {
+  return buf instanceof Uint8Array ? buf : new Uint8Array(buf);
+}
+
+function RowIcon({ id, kind }: { id: number; kind: Kind }) {
+  const [url, setUrl] = useState<string | null | undefined>(iconCache.get(id));
+
+  useEffect(() => {
+    if (iconCache.has(id)) {
+      setUrl(iconCache.get(id));
+      return;
+    }
+    let cancelled = false;
+    void api
+      .iconFor(id)
+      .then((raw) => {
+        const bytes = bytesOf(raw);
+        let next: string | null = null;
+        if (bytes.length > 0) {
+          // 显式拷进一个真正的 ArrayBuffer：TS 5.7 起 Uint8Array<ArrayBufferLike>
+          // 不再能直接当 BlobPart
+          const ab = new ArrayBuffer(bytes.length);
+          new Uint8Array(ab).set(bytes);
+          next = URL.createObjectURL(new Blob([ab], { type: "image/bmp" }));
+        }
+        iconCache.set(id, next);
+        if (!cancelled) setUrl(next);
+      })
+      .catch(() => {
+        iconCache.set(id, null);
+        if (!cancelled) setUrl(null);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [id]);
+
+  if (!url) {
+    // 没有图标就用类型首字当徽标，比空白好认
+    return <span className={`badge b-${kind}`}>{KIND_LABEL[kind].slice(0, 1)}</span>;
+  }
+  return <img className="ico" src={url} width={16} height={16} alt="" />;
+}
+
 export default function App() {
   const [env, setEnv] = useState<EnvInfo | null>(null);
   const [query, setQuery] = useState("");
@@ -31,9 +81,12 @@ export default function App() {
   const [hits, setHits] = useState<ToolSummary[]>([]);
   const [selected, setSelected] = useState<number | null>(null);
   const [detail, setDetail] = useState<Tool | null>(null);
-  const [notice, setNotice] = useState<string>("");
-  const [busy, setBusy] = useState<string>("");
+  const [notice, setNotice] = useState("");
   const [launchInfo, setLaunchInfo] = useState<LaunchReport | null>(null);
+  const [stages, setStages] = useState<Progress[]>([]);
+  const [running, setRunning] = useState(false);
+  const [scanPath, setScanPath] = useState("");
+  const [reloadKey, setReloadKey] = useState(0);
 
   const searchRef = useRef<HTMLInputElement>(null);
   const listRef = useRef<HTMLDivElement>(null);
@@ -46,12 +99,32 @@ export default function App() {
     }
   }, []);
 
-  // 初次加载
   useEffect(() => {
     void refreshEnv();
   }, [refreshEnv]);
 
-  // 检索（带 120ms 防抖，避免每敲一个字都打一次库）
+  // 进度事件：后台扫描/发现通过它推进度
+  useEffect(() => {
+    const un = listen<Progress>(PROGRESS_EVENT, (ev) => {
+      const p = ev.payload;
+      setStages((prev) => {
+        const next = prev.filter((s) => s.stage !== p.stage);
+        next.push(p);
+        return next;
+      });
+      if (p.finished && p.stage === "done") {
+        setRunning(false);
+        setNotice(p.message);
+        void refreshEnv();
+        setReloadKey((k) => k + 1);
+      }
+    });
+    return () => {
+      void un.then((f) => f());
+    };
+  }, [refreshEnv]);
+
+  // 检索（120ms 防抖）
   useEffect(() => {
     let cancelled = false;
     const timer = window.setTimeout(async () => {
@@ -67,10 +140,9 @@ export default function App() {
         }
         if (!cancelled) {
           setHits(data);
-          setSelected((prev) => {
-            if (prev && data.some((h) => h.id === prev)) return prev;
-            return data.length > 0 ? data[0].id : null;
-          });
+          setSelected((prev) =>
+            prev && data.some((h) => h.id === prev) ? prev : data.length ? data[0].id : null,
+          );
         }
       } catch (e) {
         if (!cancelled) setNotice(`检索失败：${String(e)}`);
@@ -80,9 +152,8 @@ export default function App() {
       cancelled = true;
       window.clearTimeout(timer);
     };
-  }, [query, filter]);
+  }, [query, filter, reloadKey]);
 
-  // 选中项详情
   useEffect(() => {
     if (selected == null) {
       setDetail(null);
@@ -103,7 +174,7 @@ export default function App() {
 
   const move = useCallback(
     (delta: number) => {
-      if (hits.length === 0) return;
+      if (!hits.length) return;
       const idx = hits.findIndex((h) => h.id === selected);
       const next = Math.max(0, Math.min(hits.length - 1, (idx < 0 ? 0 : idx) + delta));
       setSelected(hits[next].id);
@@ -135,8 +206,7 @@ export default function App() {
       try {
         await api.review([detail.id], action);
         setNotice(action === "accept" ? "已确认，进入正式库" : "已拒绝（墓碑，不会再冒出来）");
-        // 列表会变：重新拉一次
-        setFilter((f) => ({ ...f }));
+        setReloadKey((k) => k + 1);
         setSelected(null);
         void refreshEnv();
       } catch (e) {
@@ -146,30 +216,41 @@ export default function App() {
     [detail, refreshEnv],
   );
 
-  const doDiscover = useCallback(
-    async (which: "registry" | "startmenu" | "apps" | "all") => {
-      setBusy("正在发现…（首次会慢，之后走缓存）");
+  const startDiscover = useCallback(
+    async (which: "all" | "registry" | "startmenu" | "apps") => {
+      setStages([]);
+      setRunning(true);
+      setNotice("");
       try {
-        const rep = await api.discover(
+        await api.startDiscover(
           which === "all" || which === "registry",
           which === "all" || which === "startmenu",
           which === "all" || which === "apps",
-          false,
-          false,
+          which === "all",
         );
-        const parts = [rep.registry, rep.start_menu, rep.apps].filter(Boolean).join("； ");
-        setNotice(`发现完成：新增草稿 ${rep.added} 条（待确认共 ${rep.pending_total}）。${parts}`);
-        void refreshEnv();
       } catch (e) {
+        setRunning(false);
         setNotice(`发现失败：${String(e)}`);
-      } finally {
-        setBusy("");
       }
     },
-    [refreshEnv],
+    [],
   );
 
-  // 快捷键：Ctrl+K 聚焦搜索，↑↓ 选择，Enter 预览命令，Ctrl+Enter 执行
+  const startScan = useCallback(async () => {
+    const p = scanPath.trim();
+    if (!p) return;
+    setStages([]);
+    setRunning(true);
+    setNotice("");
+    try {
+      await api.startScan(p, false);
+    } catch (e) {
+      setRunning(false);
+      setNotice(`扫描失败：${String(e)}`);
+    }
+  }, [scanPath]);
+
+  // 快捷键
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.ctrlKey && e.key.toLowerCase() === "k") {
@@ -178,14 +259,14 @@ export default function App() {
         searchRef.current?.select();
         return;
       }
-      if (document.activeElement === searchRef.current) {
+      if (document.activeElement instanceof HTMLInputElement) {
         if (e.key === "ArrowDown") {
           e.preventDefault();
           move(1);
         } else if (e.key === "ArrowUp") {
           e.preventDefault();
           move(-1);
-        } else if (e.key === "Enter") {
+        } else if (e.key === "Enter" && document.activeElement === searchRef.current) {
           e.preventDefault();
           void doLaunch(e.ctrlKey);
         }
@@ -222,7 +303,8 @@ export default function App() {
     return KIND_ORDER.filter((k) => counts.has(k)).map((k) => ({ k, n: counts.get(k)! }));
   }, [hits]);
 
-  const statusLine = notice || (busy ? busy : "Ctrl+K 搜索 · ↑↓ 选择 · Enter 预览命令 · Ctrl+Enter 执行");
+  const statusLine =
+    notice || (running ? "正在后台扫描，进度见上方…" : "Ctrl+K 搜索 · ↑↓ 选择 · Enter 预览命令 · Ctrl+Enter 执行");
 
   return (
     <div className="app">
@@ -253,10 +335,39 @@ export default function App() {
         >
           审核队列
         </button>
-        <button onClick={() => void doDiscover("all")} disabled={!!busy}>
+        <button onClick={() => void startDiscover("all")} disabled={running}>
           发现已装软件
         </button>
       </div>
+
+      <div className="scanbar">
+        <span className="lbl">扫描目录</span>
+        <input
+          className="scan-input"
+          placeholder="例如 D:\Tools 或 C:\Program Files"
+          value={scanPath}
+          onChange={(e) => setScanPath(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === "Enter") void startScan();
+          }}
+        />
+        <button onClick={() => void startScan()} disabled={running || !scanPath.trim()}>
+          开始扫描
+        </button>
+      </div>
+
+      {(running || stages.length > 0) && (
+        <div className="progress">
+          {stages.map((s) => (
+            <div key={s.stage} className={`stage ${s.finished ? "done" : "active"}`}>
+              <span className="dot">{s.finished ? "✓" : "●"}</span>
+              <span className="label">{s.label}</span>
+              <span className="msg">{s.message || (s.done > 0 ? `已处理 ${s.done}` : "")}</span>
+            </div>
+          ))}
+          {running && <span className="spinner">进行中…</span>}
+        </div>
+      )}
 
       <div className="main">
         <div className="facets">
@@ -299,13 +410,12 @@ export default function App() {
             <div className="empty">
               没有匹配的工具。
               <br />
-              点右上角「发现已装软件」，或用 <span className="mono">Ctrl+K</span> 换个词。
+              点「发现已装软件」，或在上方填个目录扫描，或用 <span className="mono">Ctrl+K</span> 换个词。
             </div>
           ) : (
             <div style={{ height: virtualizer.getTotalSize(), position: "relative" }}>
               {virtualizer.getVirtualItems().map((vi) => {
                 const h = hits[vi.index];
-                const isPending = filter.kind === "pending";
                 return (
                   <div
                     key={h.id}
@@ -321,8 +431,8 @@ export default function App() {
                     onClick={() => setSelected(h.id)}
                     onDoubleClick={() => void doLaunch(false)}
                   >
+                    <RowIcon id={h.id} kind={h.kind} />
                     <span className="name">
-                      {isPending && <span className="dot confirmed">● </span>}
                       {h.status !== "ok" && <span className="dot">! </span>}
                       {h.name}
                     </span>
@@ -371,14 +481,12 @@ export default function App() {
                 <dd className="mono">{detail.head_hash ?? "–"}</dd>
               </dl>
 
-              {launchInfo && (
-                <div className="cmd">{launchInfo.command_line}</div>
-              )}
+              {launchInfo && <div className="cmd">{launchInfo.command_line}</div>}
 
               <div className="actions">
                 <button onClick={() => void doLaunch(false)}>只看命令</button>
-                <button className="primary" onClick={() => void doLaunch(false)}>
-                  （同上）执行
+                <button className="primary" onClick={() => void doLaunch(true)}>
+                  执行
                 </button>
                 {detail.review_state === "pending" && (
                   <>
@@ -390,7 +498,7 @@ export default function App() {
               <div className="hint">
                 Enter 预览命令 · Ctrl+Enter 直接执行 · 双击列表项执行
                 <br />
-                执行前这里会显示完整命令行，你不会被"点一下就跑了什么"。
+                执行前这里会显示完整命令行，你不会被“点一下就跑了什么”。
               </div>
             </>
           )}
@@ -407,6 +515,7 @@ export default function App() {
             <span>
               模式 {env.mode}（{env.reason}）
             </span>
+            <span>图标 {env.icons}</span>
             {env.warnings.length > 0 && <span className="err">告警 {env.warnings.length}</span>}
           </>
         )}

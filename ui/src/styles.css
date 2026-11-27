@@ -144,7 +144,7 @@ input:focus {
 }
 .row {
   display: grid;
-  grid-template-columns: 1fr 90px 56px;
+  grid-template-columns: 18px 1fr 90px 56px;
   gap: 8px;
   padding: 0 10px;
   align-items: center;
@@ -262,4 +262,94 @@ input:focus {
   color: var(--fg-dim);
   padding: 24px;
   text-align: center;
+}
+
+/* ── 目录扫描条 ── */
+.scanbar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 12px;
+  border-bottom: 1px solid var(--line);
+  background: #121417;
+}
+.scanbar .lbl {
+  color: var(--fg-dim);
+  font-size: 11px;
+  white-space: nowrap;
+}
+.scan-input {
+  flex: 1;
+  font-family: "Cascadia Mono", Consolas, monospace;
+  font-size: 12px;
+}
+
+/* ── 进度面板 ── */
+.progress {
+  padding: 6px 12px;
+  border-bottom: 1px solid var(--line);
+  background: #171a1f;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  font-size: 12px;
+}
+.stage {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.stage .dot {
+  width: 12px;
+  text-align: center;
+}
+.stage.active .dot {
+  color: var(--accent);
+}
+.stage.done .dot {
+  color: var(--ok);
+}
+.stage .label {
+  color: var(--fg);
+}
+.stage .msg {
+  color: var(--fg-dim);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.spinner {
+  color: var(--accent);
+  font-size: 11px;
+  margin-top: 2px;
+}
+
+/* ── 图标与类型徽标 ── */
+.ico {
+  width: 16px;
+  height: 16px;
+  display: block;
+}
+.badge {
+  display: inline-flex;
+  width: 16px;
+  height: 16px;
+  align-items: center;
+  justify-content: center;
+  border-radius: 3px;
+  font-size: 10px;
+  color: #cfd6df;
+  background: #2a2f36;
+}
+.badge.b-cli {
+  background: #22384a;
+}
+.badge.b-msix {
+  background: #3a2f46;
+}
+.badge.b-shortcut {
+  background: #3a342a;
+}
+.badge.b-script {
+  background: #2a3a2f;
 }

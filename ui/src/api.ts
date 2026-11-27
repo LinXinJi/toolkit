@@ -35,6 +35,8 @@ export interface EnvInfo {
   writable: boolean;
   warnings: string[];
   counts: Counts;
+  /** 已缓存的图标文件数 */
+  icons: number;
 }
 
 export interface LaunchSpec {
@@ -89,6 +91,17 @@ export interface DiscoverReport {
   pending_total: number;
 }
 
+export interface Progress {
+  stage: string;
+  label: string;
+  done: number;
+  total: number;
+  finished: boolean;
+  message: string;
+}
+
+export const PROGRESS_EVENT = "tk://progress";
+
 export const api = {
   envInfo: () => invoke<EnvInfo>("env_info"),
   search: (q: string, limit = 200, offset = 0) =>
@@ -107,6 +120,16 @@ export const api = {
     dryRun: boolean,
   ) =>
     invoke<DiscoverReport>("discover", { registry, startMenu, apps, pathEnv, dryRun }),
+
+  /** 后台启动发现，立刻返回；进度走 PROGRESS_EVENT 事件 */
+  startDiscover: (registry: boolean, startMenu: boolean, apps: boolean, pathEnv: boolean) =>
+    invoke<void>("start_discover", { registry, startMenu, apps, pathEnv }),
+
+  /** 后台启动目录扫描，进度同样走事件 */
+  startScan: (path: string, force = false) => invoke<void>("start_scan", { path, force }),
+
+  /** 取图标（BMP 字节）；空数组表示没有图标 */
+  iconFor: (id: number) => invoke<ArrayBuffer | Uint8Array>("icon_for", { id }),
 };
 
 export function humanBytes(n: number): string {

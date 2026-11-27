@@ -204,15 +204,19 @@ mod tests {
     /// 造一个带 LinkInfo + 全部 StringData 的 UTF-16 快捷方式
     fn build_lnk(target: &str, args: &str, wd: &str, desc: &str) -> Vec<u8> {
         let mut b = vec![0u8; 0]; // 先空，最后填 header
-        // header 占位
+                                  // header 占位
         b.extend_from_slice(&[0u8; HEADER_SIZE]);
         b[0..4].copy_from_slice(&(HEADER_SIZE as u32).to_le_bytes());
         b[4..20].copy_from_slice(&clsid());
 
         // LinkInfo（无 IDList）
         let li_start = b.len();
-        let unicode_base = target.encode_utf16().chain(std::iter::once(0)).collect::<Vec<_>>();
-        let unicode_base_bytes: Vec<u8> = unicode_base.iter().flat_map(|u| u.to_le_bytes()).collect();
+        let unicode_base = target
+            .encode_utf16()
+            .chain(std::iter::once(0))
+            .collect::<Vec<_>>();
+        let unicode_base_bytes: Vec<u8> =
+            unicode_base.iter().flat_map(|u| u.to_le_bytes()).collect();
         let header_size: u32 = 0x24;
         let local_base_off: u32 = header_size;
         let suffix_off: u32 = local_base_off + unicode_base_bytes.len() as u32;
@@ -258,7 +262,10 @@ mod tests {
             "7-Zip 文件管理器",
         );
         let info = parse(&raw).expect("应能解析");
-        assert_eq!(info.target.as_deref(), Some(r"C:\Program Files\7-Zip\7zFM.exe"));
+        assert_eq!(
+            info.target.as_deref(),
+            Some(r"C:\Program Files\7-Zip\7zFM.exe")
+        );
         assert_eq!(info.arguments.as_deref(), Some(r#"/x "D:\a.zip""#));
         assert_eq!(info.working_dir.as_deref(), Some(r"C:\Program Files\7-Zip"));
         assert_eq!(info.description.as_deref(), Some("7-Zip 文件管理器"));
@@ -300,7 +307,10 @@ mod tests {
             b.extend_from_slice(&u.to_le_bytes());
         }
         let info = parse(&b).expect("header 合法就该返回");
-        assert!(info.target.is_none(), "没有 LinkInfo 就该是 None，交给上层降级");
+        assert!(
+            info.target.is_none(),
+            "没有 LinkInfo 就该是 None，交给上层降级"
+        );
         assert_eq!(info.description.as_deref(), Some("Stub"));
     }
 }

@@ -4,6 +4,7 @@
 //! - 便携模式判定必须可解释（记下 reason，UI 能显示"为什么是这个目录"）
 //! - 介质决定 journal_mode，且只在打开库时决定一次，不运行中反复切
 
+pub mod icon;
 pub mod media;
 pub mod portable;
 pub mod registry;
