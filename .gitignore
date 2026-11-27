@@ -1,0 +1,20 @@
+# 构建产物
+/target/
+**/target/
+node_modules/
+dist/
+
+# 运行时数据（便携模式）
+data/
+*.db
+*.db-wal
+*.db-shm
+*.db-journal
+*.tkbundle.zip
+
+# 编辑器
+.vscode/
+.idea/
+*.swp
+.DS_Store
+Thumbs.db

@@ -1,0 +1,12 @@
+[package]
+name = "toolkit-platform"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+
+# M0 阶段不引 windows crate：仅需 GetDriveTypeW / GetVolumeInformationW，
+# 直接用 kernel32 的 FFI 声明，避免 windows-rs API 版本漂移。
+[dependencies]
+
+[dev-dependencies]
+tempfile = "3.27.0"

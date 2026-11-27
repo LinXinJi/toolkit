@@ -1,0 +1,338 @@
+//! toolkit: 本机工具索引工具箱的命令行入口
+//!
+//! 这一层只做参数解析与格式化输出 —— 全部逻辑在 toolkit-core / toolkit-store，
+//! 将来 Tauri GUI 走同一批 API（docs/01 §2 的分层硬约束）。
+
+use std::path::PathBuf;
+
+use anyhow::{Context, Result};
+use clap::{Parser, Subcommand};
+use toolkit_core::model::Tool;
+use toolkit_core::{query, SearchQuery};
+use toolkit_platform::portable::{exe_dir, DataDir};
+use toolkit_store::Store;
+use tracing_subscriber::EnvFilter;
+
+const ABOUT: &str = "本机工具索引工具箱（便携 / 高性能 / AI 辅助）";
+
+#[derive(Parser, Debug)]
+#[command(name = "toolkit", version, about = ABOUT, long_about = None)]
+struct Cli {
+    /// 指定数据目录（优先于自动判定）
+    #[arg(long, global = true, value_name = "DIR")]
+    data_dir: Option<PathBuf>,
+
+    /// 强制便携模式：数据写到 exe 同级 data/
+    #[arg(long, global = true)]
+    portable: bool,
+
+    /// 详细日志（可重复：-v info, -vv debug）
+    #[arg(short, long, global = true, action = clap::ArgAction::Count)]
+    verbose: u8,
+
+    #[command(subcommand)]
+    cmd: Cmd,
+}
+
+#[derive(Subcommand, Debug)]
+enum Cmd {
+    /// 打印数据目录、介质判定、库信息与告警
+    Doctor,
+    /// 统计概览
+    Stats,
+    /// 登记一个本地可执行文件/脚本
+    Add {
+        /// 文件路径
+        path: PathBuf,
+        /// 覆盖显示名
+        #[arg(long)]
+        name: Option<String>,
+        #[arg(long)]
+        version: Option<String>,
+        /// 一句话描述
+        #[arg(long)]
+        desc: Option<String>,
+    },
+    /// 列出工具（按常用度排序）
+    List {
+        #[arg(short, long, default_value_t = 30)]
+        limit: usize,
+    },
+    /// 检索（支持 tag:/kind:/cat:/fav: 语法）
+    Search {
+        /// 查询词，例如：解压  or  git kind:cli
+        words: Vec<String>,
+        #[arg(short, long, default_value_t = 20)]
+        limit: usize,
+    },
+    /// 生成假数据，用于验证写入/检索性能
+    Demo {
+        #[arg(short, long, default_value_t = 1000)]
+        count: usize,
+    },
+    /// 备份数据库快照（VACUUM INTO，可热备）
+    Backup {
+        /// 输出文件；默认 data/backup/toolkit-<时间>.db
+        out: Option<PathBuf>,
+    },
+    /// 清空全部工具记录（危险，仅供测试）
+    Reset {
+        #[arg(long)]
+        yes: bool,
+    },
+}
+
+fn main() -> Result<()> {
+    let cli = Cli::parse();
+    init_logging(cli.verbose);
+
+    let raw_args: Vec<String> = std::env::args().skip(1).collect();
+    let data = DataDir::resolve(&exe_dir(), &raw_args);
+    let store = Store::open(&data)
+        .with_context(|| format!("打开数据库失败: {}", data.db_path().display()))?;
+
+    match cli.cmd {
+        Cmd::Doctor => doctor(&store, &data),
+        Cmd::Stats => stats(&store),
+        Cmd::Add {
+            path,
+            name,
+            version,
+            desc,
+        } => add(&store, path, name, version, desc),
+        Cmd::List { limit } => {
+            let q = SearchQuery {
+                limit,
+                ..Default::default()
+            };
+            print_list(&store.search(&q)?);
+            Ok(())
+        }
+        Cmd::Search { words, limit } => {
+            let mut q = query::parse(&words.join(" "));
+            q.limit = limit;
+            let t0 = std::time::Instant::now();
+            let hits = store.search(&q)?;
+            let ms = t0.elapsed().as_micros() as f64 / 1000.0;
+            print_list(&hits);
+            eprintln!("-- {} 条，{ms:.2} ms", hits.len());
+            Ok(())
+        }
+        Cmd::Demo { count } => demo(&store, count),
+        Cmd::Backup { out } => backup(&store, &data, out),
+        Cmd::Reset { yes } => reset(&store, yes),
+    }
+}
+
+fn init_logging(verbose: u8) {
+    let level = match verbose {
+        0 => "warn",
+        1 => "info",
+        2 => "debug",
+        _ => "trace",
+    };
+    let _ = tracing_subscriber::fmt()
+        .with_env_filter(EnvFilter::new(level))
+        .with_target(false)
+        .with_writer(std::io::stderr)
+        .try_init();
+}
+
+fn doctor(store: &Store, data: &DataDir) -> Result<()> {
+    let info = store.info()?;
+    println!("数据目录   {}", data.root.display());
+    println!("模式       {}（{}）", data.mode.as_str(), data.reason);
+    println!("数据库     {}", info.db_path);
+    println!(
+        "库大小     {}（page_size={} journal={}）",
+        human_bytes(info.bytes),
+        info.page_size,
+        info.journal
+    );
+    println!("介质       {}", info.media);
+    if let Some(v) = &info.volume_id {
+        println!("卷序列号   {v}");
+    }
+    println!("schema     v{}", info.schema_version);
+    println!("db_uuid    {}", info.db_uuid);
+    println!("只读       {}", if info.writable { "否" } else { "是" });
+    println!("工具数     {}", store.count()?);
+    if info.warnings.is_empty() {
+        println!("告警       无");
+    } else {
+        println!("告警:");
+        for w in &info.warnings {
+            println!("  ! {w}");
+        }
+    }
+    Ok(())
+}
+
+fn stats(store: &Store) -> Result<()> {
+    let s = store.stats()?;
+    println!("工具总数   {}", s.total);
+    println!("星标       {}", s.favorites);
+    println!("失效       {}", s.missing);
+    println!("启动记录   {}", s.launches);
+    if !s.by_kind.is_empty() {
+        println!("按类型:");
+        let mut kinds: Vec<_> = s.by_kind.iter().collect();
+        kinds.sort_by(|a, b| b.1.cmp(a.1));
+        for (k, n) in kinds {
+            println!("  {k:<10} {n}");
+        }
+    }
+    Ok(())
+}
+
+fn add(
+    store: &Store,
+    path: PathBuf,
+    name: Option<String>,
+    version: Option<String>,
+    desc: Option<String>,
+) -> Result<()> {
+    if !path.exists() {
+        anyhow::bail!("路径不存在: {}", path.display());
+    }
+    let now = toolkit_platform::now_ms();
+    let mut tool = Tool::from_path(&path, now)?;
+    if let Some(n) = name {
+        tool.name = n;
+    }
+    if let Some(v) = version {
+        tool.version = Some(v);
+        tool.version_src = Some("manual".to_string());
+    }
+    if let Some(d) = desc {
+        tool.desc_short = Some(d);
+        tool.desc_src = Some("manual".to_string());
+    }
+    let key = tool.path_key.clone();
+    store.upsert_one(tool)?;
+    let got = store.get_by_path_key(&key)?.context("写入后读取失败")?;
+    println!(
+        "已登记 #{:?} {} v{} — {}",
+        got.id,
+        got.name,
+        got.version.unwrap_or_else(|| "-".into()),
+        got.path.unwrap_or_default()
+    );
+    Ok(())
+}
+
+fn print_list(hits: &[toolkit_core::model::ToolSummary]) {
+    if hits.is_empty() {
+        println!("(无结果)");
+        return;
+    }
+    println!("{:>5}  {:<8} {:<10} {:<28} {}", "ID", "类型", "版本", "名称", "路径");
+    for h in hits {
+        println!(
+            "{:>5}  {:<8} {:<10} {:<28} {}",
+            h.id,
+            h.kind.as_str(),
+            h.version.as_deref().unwrap_or("-"),
+            truncate(&h.name, 26),
+            truncate(h.path.as_deref().unwrap_or(""), 60),
+        );
+    }
+}
+
+fn truncate(s: &str, n: usize) -> String {
+    let chars: Vec<char> = s.chars().collect();
+    if chars.len() <= n {
+        return s.to_string();
+    }
+    let mut out: String = chars[..n.saturating_sub(1)].iter().collect();
+    out.push('…');
+    out
+}
+
+fn demo(store: &Store, count: usize) -> Result<()> {
+    let samples = [
+        ("解压工具", "支持 7z/zip/rar 的解压缩与归档管理"),
+        ("串口调试助手", "串口通信调试与协议分析"),
+        ("版本控制客户端", "Git 图形化版本管理工具"),
+        ("图片压缩器", "批量无损压缩图片体积"),
+        ("数据库管理器", "SQLite / MySQL 数据库浏览与查询"),
+        ("终端模拟器", "多标签终端与 SSH 会话管理"),
+        ("Git", "分布式版本控制系统命令行"),
+        ("7-Zip", "高压缩率归档工具"),
+        ("Node.js", "JavaScript 运行时"),
+        ("Python", "通用脚本语言解释器"),
+    ];
+    let now = toolkit_platform::now_ms();
+    let mut tools: Vec<Tool> = Vec::with_capacity(count);
+    for i in 0..count {
+        let (base, desc) = samples[i % samples.len()];
+        let name = format!("{base}{i:05}");
+        let path = format!("C:\\Demo\\{name}\\{name}.exe");
+        let mut t = Tool::from_path(std::path::Path::new(&path), now)?;
+        t.name = name.clone();
+        t.desc_short = Some(format!("{desc}（示例 #{i}）"));
+        t.desc_long = Some(format!("这是 {name} 的示例长描述，用于验证 FTS 检索与列表渲染。"));
+        t.version = Some(format!("{}.{}.{}", i % 5 + 1, i % 20, i % 50));
+        t.vendor = Some(if i % 2 == 0 { "示例软件" } else { "Demo Inc." }.to_string());
+        t.use_score = (i % 100) as f64 / 100.0;
+        t.launch_count = (i % 30) as i64;
+        tools.push(t);
+    }
+
+    let t0 = std::time::Instant::now();
+    let mut written = 0;
+    for chunk in tools.chunks(500) {
+        store.upsert_many(chunk.to_vec())?;
+        written += chunk.len();
+    }
+    let ms = t0.elapsed().as_millis();
+    let total = store.count()?;
+    println!("写入 {written} 条 → 库内共 {total} 条，耗时 {ms} ms（{:.0} 条/秒）",
+        if ms > 0 { written as f64 * 1000.0 / ms as f64 } else { 0.0 });
+
+    for q in ["解压", "串口调试", "git", "数据库管理器00001"] {
+        let t1 = std::time::Instant::now();
+        let n = store.search(&query::parse(q))?.len();
+        println!(
+            "  检索 {q:<14} 命中 {n:<4} {:.2} ms",
+            t1.elapsed().as_micros() as f64 / 1000.0
+        );
+    }
+    Ok(())
+}
+
+fn backup(store: &Store, data: &DataDir, out: Option<PathBuf>) -> Result<()> {
+    let out = out.unwrap_or_else(|| {
+        data.backup_dir()
+            .join(format!("toolkit-{}.db", toolkit_platform::now_ms()))
+    });
+    let p = store.backup(&out)?;
+    let bytes = std::fs::metadata(&p).map(|m| m.len()).unwrap_or(0);
+    println!("已备份 → {}（{}）", p.display(), human_bytes(bytes));
+    Ok(())
+}
+
+fn reset(store: &Store, yes: bool) -> Result<()> {
+    if !yes {
+        anyhow::bail!("这会清空全部工具记录，确认请加 --yes");
+    }
+    let n = store.count()?;
+    store.wipe_tools()?;
+    println!("已清空 {n} 条工具记录");
+    Ok(())
+}
+
+fn human_bytes(n: u64) -> String {
+    const U: [&str; 5] = ["B", "KB", "MB", "GB", "TB"];
+    let mut v = n as f64;
+    let mut i = 0;
+    while v >= 1024.0 && i < U.len() - 1 {
+        v /= 1024.0;
+        i += 1;
+    }
+    if i == 0 {
+        format!("{n} B")
+    } else {
+        format!("{v:.1} {}", U[i])
+    }
+}

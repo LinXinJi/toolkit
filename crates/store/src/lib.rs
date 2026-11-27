@@ -1,0 +1,373 @@
+//! SQLite 存储层。
+//!
+//! 性能与稳定性要点（见 docs/01 §2 并发模型）：
+//! * **单写者 actor**：所有写操作走 channel，由一条专职线程批量提交事务。
+//!   彻底消灭 SQLITE_BUSY，也让批量扫描能跑满吞吐。
+//! * **读连接池**：UI/CLI 查询走独立只读连接，永不阻塞写入。
+//! * **介质自适应**：journal_mode 由 platform::media 决定，打开库时只决定一次。
+
+pub mod migrations;
+pub mod pool;
+pub mod repo;
+pub mod writer;
+
+use std::path::{Path, PathBuf};
+
+use rusqlite::{Connection, OpenFlags};
+use toolkit_core::{SearchQuery, Stats, Tool, ToolSummary};
+use toolkit_platform::media::{Journal, MediaProfile};
+use toolkit_platform::portable::DataDir;
+
+pub use writer::WriteCmd;
+
+#[derive(Debug, thiserror::Error)]
+pub enum Error {
+    #[error("sqlite 错误: {0}")]
+    Sqlite(#[from] rusqlite::Error),
+    #[error("io 错误: {0}")]
+    Io(#[from] std::io::Error),
+    #[error("领域错误: {0}")]
+    Core(#[from] toolkit_core::Error),
+    #[error("json 错误: {0}")]
+    Json(#[from] serde_json::Error),
+    #[error("写线程已关闭")]
+    WriterClosed,
+    #[error("数据库为只读，无法写入")]
+    ReadOnly,
+    #[error("{0}")]
+    Msg(String),
+}
+
+pub type Result<T> = std::result::Result<T, Error>;
+
+pub struct Store {
+    pub db_path: PathBuf,
+    pub media: MediaProfile,
+    /// 实际生效的 journal 模式（可能因介质/权限与期望值不同）
+    pub journal: Journal,
+    pub writable: bool,
+    /// 启动时收集到的注意事项，UI 需要展示（网络盘、只读、降级等）
+    pub warnings: Vec<String>,
+    writer: Option<writer::WriterHandle>,
+    readers: pool::ReaderPool,
+}
+
+impl Store {
+    pub fn open(data: &DataDir) -> Result<Store> {
+        data.ensure()?;
+        Self::open_at(&data.db_path())
+    }
+
+    pub fn open_at(db_path: &Path) -> Result<Store> {
+        let media = MediaProfile::detect(db_path);
+        let mut warnings = Vec::new();
+        if let Some(w) = &media.warning {
+            warnings.push(w.clone());
+        }
+
+        // 先尝试读写打开；失败（只读介质/权限）则降级为只读模式
+        let (mut conn, writable) = match Connection::open(db_path) {
+            Ok(c) => (c, true),
+            Err(e) => {
+                let c = Connection::open_with_flags(
+                    db_path,
+                    OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_URI,
+                )?;
+                warnings.push(format!("以只读方式打开数据库（{e}）"));
+                (c, false)
+            }
+        };
+
+        configure(&conn, &media, writable)?;
+        let journal = read_journal(&conn)?;
+        if journal != media.journal {
+            warnings.push(format!(
+                "期望 journal={}，实际为 {}（可能被其他进程占用或介质限制）",
+                media.journal.as_str(),
+                journal.as_str()
+            ));
+        }
+
+        migrations::apply(&mut conn, writable)?;
+
+        if writable {
+            bootstrap_meta(&conn, &media, journal)?;
+            if media.needs_quick_check() {
+                match quick_check(&conn) {
+                    Ok(()) => tracing::info!("quick_check: ok"),
+                    Err(e) => warnings.push(format!("完整性快速检查异常: {e}")),
+                }
+            }
+        }
+
+        let writer = if writable {
+            Some(writer::WriterHandle::spawn(
+                db_path,
+                &media.pragmas(),
+                media.batch_size,
+            )?)
+        } else {
+            None
+        };
+
+        let readers = pool::ReaderPool::new(db_path, media.read_pragmas(), 8);
+
+        Ok(Store {
+            db_path: db_path.to_path_buf(),
+            media,
+            journal,
+            writable,
+            warnings,
+            writer,
+            readers,
+        })
+    }
+
+    pub fn is_writable(&self) -> bool {
+        self.writable
+    }
+
+    /// 建库信息（doctor 命令 / 设置页展示）
+    pub fn info(&self) -> Result<StoreInfo> {
+        let conn = self.readers.get()?;
+        let db_uuid = query_meta(&conn, "db_uuid")?.unwrap_or_default();
+        let schema_version = query_meta(&conn, "schema_version")?.unwrap_or_default();
+        let created_at = query_meta(&conn, "created_at")?.unwrap_or_default();
+        let page_size: i64 = conn.query_row("PRAGMA page_size", [], |r| r.get(0))?;
+        let journal: String = conn.query_row("PRAGMA journal_mode", [], |r| r.get(0))?;
+        drop(conn);
+        let bytes = std::fs::metadata(&self.db_path).map(|m| m.len()).unwrap_or(0);
+        Ok(StoreInfo {
+            db_path: self.db_path.display().to_string(),
+            db_uuid,
+            schema_version,
+            created_at,
+            page_size,
+            journal,
+            bytes,
+            media: self.media.describe(),
+            volume_id: self.media.volume_id.clone(),
+            writable: self.writable,
+            warnings: self.warnings.clone(),
+        })
+    }
+
+    // ── 写：提交给 actor ───────────────────────────────────────────────
+    pub fn submit(&self, cmd: WriteCmd) -> Result<()> {
+        match &self.writer {
+            Some(w) => w.send(cmd),
+            None => Err(Error::ReadOnly),
+        }
+    }
+
+    pub fn flush(&self) -> Result<()> {
+        match &self.writer {
+            Some(w) => w.flush(),
+            None => Ok(()),
+        }
+    }
+
+    /// 取走写线程积累的失败信息（被调用过就清空）
+    pub fn write_errors(&self) -> Vec<String> {
+        self.writer
+            .as_ref()
+            .map(|w| w.drain_errors())
+            .unwrap_or_default()
+    }
+
+    /// 批量 upsert（一次事务），返回后数据已落盘。
+    /// 写失败不会被吞掉：取第一条错误上报给调用方。
+    pub fn upsert_many(&self, tools: Vec<Tool>) -> Result<()> {
+        if tools.is_empty() {
+            return Ok(());
+        }
+        self.submit(WriteCmd::Tools(tools))?;
+        self.flush()?;
+        if let Some(e) = self.write_errors().into_iter().next() {
+            return Err(Error::Msg(e));
+        }
+        Ok(())
+    }
+
+    pub fn upsert_one(&self, tool: Tool) -> Result<()> {
+        self.upsert_many(vec![tool])
+    }
+
+    pub fn delete_tool(&self, id: i64) -> Result<()> {
+        self.submit(WriteCmd::Delete(id))?;
+        self.flush()
+    }
+
+    pub fn set_setting(&self, key: &str, value: &str) -> Result<()> {
+        self.submit(WriteCmd::Setting(key.to_string(), value.to_string()))?;
+        self.flush()
+    }
+
+    pub fn record_launch(&self, tool_id: i64, ts: i64) -> Result<()> {
+        self.submit(WriteCmd::Launch(tool_id, ts))?;
+        self.flush()
+    }
+
+    /// 清空全部工具（含 FTS）。仅供测试/重置使用。
+    pub fn wipe_tools(&self) -> Result<()> {
+        self.submit(WriteCmd::Fn(Box::new(|conn| {
+            conn.execute_batch(
+                "DELETE FROM tools_fts; DELETE FROM launches; DELETE FROM tools;",
+            )?;
+            Ok(())
+        })))?;
+        self.flush()
+    }
+
+    /// 在线备份：VACUUM INTO（一致性快照，可热备）
+    pub fn backup(&self, out: &Path) -> Result<PathBuf> {
+        if out.exists() {
+            return Err(Error::Msg(format!("目标已存在: {}", out.display())));
+        }
+        if let Some(parent) = out.parent() {
+            std::fs::create_dir_all(parent)?;
+        }
+        let target = out.to_path_buf();
+        let t = target.clone();
+        self.submit(WriteCmd::Fn(Box::new(move |conn| {
+            conn.execute("VACUUM INTO ?1", rusqlite::params![t.display().to_string()])?;
+            Ok(())
+        })))?;
+        self.flush()?;
+
+        // 失败时 VACUUM 可能留下 0 字节残文件，别让它骗过 exists() 检查
+        let err = self.write_errors().into_iter().next();
+        let bytes = std::fs::metadata(&target).map(|m| m.len()).unwrap_or(0);
+        if err.is_some() || bytes == 0 {
+            let _ = std::fs::remove_file(&target);
+            return Err(Error::Msg(format!(
+                "备份失败: {}",
+                err.unwrap_or_else(|| "生成的文件为 0 字节".to_string())
+            )));
+        }
+        Ok(target)
+    }
+
+    // ── 读 ────────────────────────────────────────────────────────────
+    pub fn search(&self, q: &SearchQuery) -> Result<Vec<ToolSummary>> {
+        let conn = self.readers.get()?;
+        repo::search(&conn, q)
+    }
+
+    pub fn get(&self, id: i64) -> Result<Option<Tool>> {
+        let conn = self.readers.get()?;
+        repo::get_tool(&conn, id)
+    }
+
+    pub fn get_by_path_key(&self, key: &str) -> Result<Option<Tool>> {
+        let conn = self.readers.get()?;
+        repo::get_by_path_key(&conn, key)
+    }
+
+    pub fn count(&self) -> Result<i64> {
+        let conn = self.readers.get()?;
+        repo::count(&conn)
+    }
+
+    pub fn stats(&self) -> Result<Stats> {
+        let conn = self.readers.get()?;
+        repo::stats(&conn)
+    }
+
+    pub fn get_setting(&self, key: &str) -> Result<Option<String>> {
+        let conn = self.readers.get()?;
+        repo::get_setting(&conn, key)
+    }
+
+    pub fn get_meta(&self, key: &str) -> Result<Option<String>> {
+        let conn = self.readers.get()?;
+        query_meta(&conn, key)
+    }
+}
+
+#[derive(Debug, Clone)]
+pub struct StoreInfo {
+    pub db_path: String,
+    pub db_uuid: String,
+    pub schema_version: String,
+    pub created_at: String,
+    pub page_size: i64,
+    pub journal: String,
+    pub bytes: u64,
+    pub media: String,
+    pub volume_id: Option<String>,
+    pub writable: bool,
+    pub warnings: Vec<String>,
+}
+
+fn configure(conn: &Connection, media: &MediaProfile, writable: bool) -> Result<()> {
+    if writable {
+        // page_size 必须在建表前设置；对已有库是 no-op
+        conn.execute_batch("PRAGMA page_size=8192;")?;
+        conn.execute_batch(&media.pragmas().join("\n"))?;
+    } else {
+        conn.execute_batch(
+            "PRAGMA busy_timeout=5000;\nPRAGMA mmap_size=268435456;\nPRAGMA query_only=ON;",
+        )?;
+    }
+    Ok(())
+}
+
+fn read_journal(conn: &Connection) -> Result<Journal> {
+    let jm: String = conn.query_row("PRAGMA journal_mode", [], |r| r.get(0))?;
+    Ok(if jm.eq_ignore_ascii_case("wal") {
+        Journal::Wal
+    } else {
+        Journal::Truncate
+    })
+}
+
+fn quick_check(conn: &Connection) -> Result<()> {
+    let r: String = conn.query_row("PRAGMA quick_check(1)", [], |row| row.get(0))?;
+    if r.eq_ignore_ascii_case("ok") {
+        Ok(())
+    } else {
+        Err(Error::Msg(r))
+    }
+}
+
+/// 首次打开时写入库标识与介质决策，之后每次启动只校验/补全
+fn bootstrap_meta(conn: &Connection, media: &MediaProfile, journal: Journal) -> Result<()> {
+    let now = toolkit_platform::now_ms();
+    let put = |k: &str, v: String| -> Result<()> {
+        conn.execute(
+            "INSERT INTO meta(key,value) VALUES(?1,?2)
+             ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+            rusqlite::params![k, v],
+        )?;
+        Ok(())
+    };
+
+    if query_meta(conn, "db_uuid")?.is_none() {
+        let seed = format!("{}:{}:{}", now, std::process::id(), media.probe_path);
+        let uuid = toolkit_core::short_hash(&seed, 24);
+        put("db_uuid", uuid)?;
+        put("created_at", now.to_string())?;
+        tracing::info!("新建数据库 db_uuid 已生成");
+    }
+    put(
+        "schema_version",
+        migrations::latest_version().to_string(),
+    )?;
+    // 介质决策留痕：换机/换盘后能看出"当初为什么选了 TRUNCATE"
+    put("media.fs", media.fs.as_str().to_string())?;
+    put("media.drive", media.drive.as_str().to_string())?;
+    put("media.decision", media.describe())?;
+    put("journal.actual", journal.as_str().to_string())?;
+    put("last_open", now.to_string())?;
+    Ok(())
+}
+
+fn query_meta(conn: &Connection, key: &str) -> Result<Option<String>> {
+    use rusqlite::OptionalExtension;
+    Ok(conn
+        .query_row("SELECT value FROM meta WHERE key=?1", rusqlite::params![key], |r| {
+            r.get::<_, String>(0)
+        })
+        .optional()?)
+}

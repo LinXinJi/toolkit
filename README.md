@@ -1,0 +1,71 @@
+# Toolkit
+
+可移植 · 高性能 · AI 辅助的本机工具索引工具箱。
+用 SQLite 管理本机所有工具（路径 / 版本 / 描述 / 文档），并支持换机还原。
+
+- 方案：[docs/01-plan.md](docs/01-plan.md)
+- 换机还原：[docs/02-restore-and-provisioning.md](docs/02-restore-and-provisioning.md)
+- 实现笔记与实测基线：[docs/03-implementation-notes.md](docs/03-implementation-notes.md)
+
+## 当前进度
+
+| 阶段 | 状态 |
+|---|---|
+| M0 地基（workspace / DB 迁移 / 便携判定 / 介质自适应 / 单写者 actor / CLI） | ✅ 完成 |
+| M1 索引内核（目录扫描 / PE 解析 / 图标 / 增量指纹 / 中文 FTS / DSL） | ⬜ 待开始 |
+| M1.5 Tauri GUI（工具型三栏 UI + IPC） | ⬜ 待开始 |
+| M2 发现与启动（注册表 / 开始菜单 / AppX / 启动器） | ⬜ |
+| M2.5 溯源与换机还原 | ⬜ |
+| M3 文档 · M4 AI(DeepSeek) · M5 打磨 | ⬜ |
+
+## 构建与运行
+
+需要 Rust（MSVC toolchain）。Windows 上：
+
+```bash
+cargo build --release
+./target/release/toolkit.exe doctor    # 看数据目录 / 介质判定 / journal 决策
+./target/release/toolkit.exe demo -c 50000   # 生成 5 万条假数据做性能验证
+./target/release/toolkit.exe search 解压
+./target/release/toolkit.exe search "kind:cli git" -l 5
+./target/release/toolkit.exe backup
+./target/release/toolkit.exe stats
+```
+
+WSL 下也可直接用 `cargo.exe`（Windows 目标），产物在 `target/release/toolkit.exe`。
+
+## 便携模式
+
+数据目录判定顺序（`doctor` 会显示命中的原因）：
+
+1. `TOOLKIT_DATA_DIR` 环境变量
+2. `--data-dir <路径>`
+3. `--portable` 参数 → exe 同级 `data/`
+4. exe 同级有 `toolbox.portable` 标记文件
+5. exe 目录可写（默认，U 盘解压即用的情形）
+6. 兜底 `%LOCALAPPDATA%\Toolkit`
+
+```
+Toolkit.exe
+toolbox.portable        # 可选标记
+data/
+  toolkit.db
+  icons/  logs/  backup/  pkgs/
+```
+
+`journal_mode` 按介质自动决定并留痕在 `meta`（NTFS 本地盘 → WAL；FAT32/exFAT/可移动/网络盘 → TRUNCATE + FULL）。
+
+## 测试
+
+```bash
+cargo test          # 41 个测试：分词/DSL/便携判定/介质/迁移/写入/检索/并发/备份
+```
+
+## 结构
+
+```
+crates/platform   便携模式判定 + 介质自适应（无第三方依赖）
+crates/core       领域模型 + 中文 bigram 分词 + 检索 DSL（不依赖 tauri/sqlite）
+crates/store      SQLite：迁移 / 单写者 actor / 读连接池 / FTS / 仓储
+cli               toolkit 命令行
+```
