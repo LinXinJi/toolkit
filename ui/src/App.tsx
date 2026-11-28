@@ -349,6 +349,21 @@ export default function App() {
     [detail, refreshEnv],
   );
 
+  /** 星标开关：detail 与列表都要跟着变，所以本地先改再落库 */
+  const doFavorite = useCallback(async () => {
+    if (!detail?.id) return;
+    const next = !detail.favorite;
+    try {
+      await api.setFavorite(detail.id, next);
+      setDetail({ ...detail, favorite: next });
+      setNotice(next ? "已加星标（左栏「星标」视图里能筛出来）" : "已取消星标");
+      setReloadKey((k) => k + 1);
+      void refreshEnv();
+    } catch (e) {
+      setNotice(`星标失败：${String(e)}`);
+    }
+  }, [detail, refreshEnv]);
+
   const doReview = useCallback(
     async (action: "accept" | "reject" | "pending") => {
       if (!detail?.id) return;
@@ -448,6 +463,10 @@ export default function App() {
       } else if (e.key === "Enter" && detail) {
         e.preventDefault();
         void doLaunch(e.ctrlKey);
+      } else if (e.key === "s" && detail) {
+        // s = star：不给鼠标党也没关系，详情区有按钮
+        e.preventDefault();
+        void doFavorite();
       } else if (e.key === "/") {
         e.preventDefault();
         searchRef.current?.focus();
@@ -455,7 +474,7 @@ export default function App() {
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [move, doLaunch, detail, importOpen]);
+  }, [move, doLaunch, doFavorite, detail, importOpen]);
 
   const virtualizer = useVirtualizer({
     count: hits.length,
@@ -810,6 +829,11 @@ export default function App() {
                   >
                     <RowIcon id={h.id} kind={h.kind} />
                     <span className="name">
+                      {h.favorite && (
+                        <span className="rowstar" title="已加星标">
+                          ★
+                        </span>
+                      )}
                       {h.status !== "ok" && <span className="dot">! </span>}
                       {h.name}
                     </span>
@@ -862,6 +886,14 @@ export default function App() {
                   <h2>{detail.name}</h2>
                   <div className="sub mono">{detail.path ?? "（无本地路径）"}</div>
                 </div>
+                <button
+                  className={`starbtn ${detail.favorite ? "on" : ""}`}
+                  onClick={() => void doFavorite()}
+                  title={detail.favorite ? "取消星标（快捷键 s）" : "加星标（快捷键 s）"}
+                  aria-pressed={detail.favorite}
+                >
+                  {detail.favorite ? "★" : "☆"}
+                </button>
                 <span className="kind">{detail.kind}</span>
               </div>
 
@@ -937,7 +969,7 @@ export default function App() {
                     )}
                   </div>
                   <div className="hint">
-                    Enter 预览命令 · Ctrl+Enter 直接执行 · 双击列表项执行
+                    Enter 预览命令 · Ctrl+Enter 直接执行 · s 切星标 · 双击列表项执行
                     <br />
                     执行前这里会显示完整命令行，你不会被“点一下就跑了什么”。
                   </div>

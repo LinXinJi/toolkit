@@ -83,6 +83,14 @@ enum Cmd {
         #[arg(long)]
         yes: bool,
     },
+    /// 给工具加/去星标（左栏「星标」视图就是按它筛的）
+    Fav {
+        /// 工具 id 或名字
+        tool: String,
+        /// 去掉星标
+        #[arg(long)]
+        off: bool,
+    },
     /// 审核扫描/AI 产生的待确认草稿
     Review {
         /// 只看某个来源，例如 "scan:C:\Windows"
@@ -282,6 +290,17 @@ fn main() -> Result<()> {
                 // 默认走向导：每步可见、完全可控（docs/04）
                 wizard::add_wizard(&store, path, name)
             }
+        }
+        Cmd::Fav { tool, off } => {
+            let t = wizard::resolve_tool(&store, &tool)?;
+            let id = t.id.context("工具没有 id")?;
+            store.set_favorite(id, !off)?;
+            println!(
+                "{}：{}（#{id}）",
+                if off { "已取消星标" } else { "已加星标" },
+                t.name
+            );
+            Ok(())
         }
         Cmd::Review { source, accept_all } => wizard::review(&store, source.as_deref(), accept_all),
         Cmd::Config { action } => configcmd::run(&store, action),

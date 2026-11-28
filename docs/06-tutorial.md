@@ -1264,6 +1264,7 @@ powershell -ExecutionPolicy Bypass -File scripts\gui.ps1
 |---|---|
 | `Ctrl+K` / `/` | 聚焦搜索框 |
 | `↑` `↓` / `k` `j` | 上下选择 |
+| `s` | 加/取消星标（左栏「星标」视图按它筛） |
 | `Enter` | 显示即将执行的命令行（不执行） |
 | `Ctrl+Enter` | 真的执行 |
 | 双击列表项 | 直接执行 |
@@ -1291,7 +1292,7 @@ toolkit ai config --key <你的 DeepSeek Key>
 | 已收录 | 你确认过的正式数据 | `review_state = confirmed` |
 | 待确认 | 扫描/AI 产出、还没点头的草稿 | `pending` |
 | 已丢弃 | 你明确拒绝的（墓碑） | `rejected` |
-| 星标 | 已收录里加了星的 | `confirmed` + `favorite` |
+| 星标 | 已收录里加了星的 | `confirmed` + `favorite`（详情区右上角 ☆ / 快捷键 `s` / `toolkit fav <工具>`） |
 
 「已丢弃」是**墓碑不是删除**：保留记录是为了重扫时不再冒出来。
 在详情页点「恢复为待确认」就能把它捞回队列。

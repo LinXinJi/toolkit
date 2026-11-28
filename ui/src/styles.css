@@ -1844,6 +1844,39 @@ button.cite:hover:not(:disabled) {
   margin-top: 2px;
 }
 
+/* 星标按钮（详情头部） */
+.starbtn {
+  flex: none;
+  width: 26px;
+  height: 26px;
+  padding: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: var(--r-sm);
+  background: transparent;
+  border: 1px solid transparent;
+  color: var(--fg-faint);
+  font-size: 15px;
+  line-height: 1;
+  cursor: pointer;
+  transition: color 120ms ease, background 120ms ease, border-color 120ms ease;
+}
+.starbtn:hover:not(:disabled) {
+  color: var(--warn);
+  background: rgba(245, 215, 110, 0.1);
+  border-color: rgba(245, 215, 110, 0.28);
+}
+.starbtn.on {
+  color: #f5d76e;
+  background: rgba(245, 215, 110, 0.12);
+  border-color: rgba(245, 215, 110, 0.3);
+}
+.row .rowstar {
+  color: #f5d76e;
+  margin-right: 5px;
+}
+
 /* 尊重系统「减少动效」 */
 @media (prefers-reduced-motion: reduce) {
   *,

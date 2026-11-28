@@ -207,6 +207,11 @@ impl Store {
         self.upsert_many(vec![tool])
     }
 
+    /// 设置星标。返回受影响行数（0 表示 id 不存在）
+    pub fn set_favorite(&self, id: i64, on: bool) -> Result<usize> {
+        self.write_wait(move |conn| repo::set_favorite(conn, id, on))
+    }
+
     pub fn delete_tool(&self, id: i64) -> Result<()> {
         self.submit(WriteCmd::Delete(id))?;
         self.flush()

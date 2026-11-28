@@ -116,6 +116,8 @@ fn kind_counts(app: State<App>, q: String) -> R<Vec<KindCount>> {
 #[derive(Serialize)]
 struct Counts {
     confirmed: i64,
+    /// 星标数（左栏「星标」视图的角标）
+    favorites: i64,
     pending: i64,
     rejected: i64,
     launches: i64,
@@ -156,6 +158,7 @@ fn env_info(app: State<App>) -> R<EnvInfo> {
         writable: info.writable,
         warnings: info.warnings.clone(),
         counts: Counts {
+            favorites: stats.favorites,
             confirmed: stats.total,
             pending: stats.pending,
             rejected: app.store.count_review(ReviewState::Rejected).unwrap_or(0),
@@ -170,7 +173,7 @@ fn env_info(app: State<App>) -> R<EnvInfo> {
 #[tauri::command]
 fn search(app: State<App>, q: String, limit: usize, offset: usize) -> R<Vec<ToolSummary>> {
     let mut sq: SearchQuery = query::parse(&q);
-    sq.limit = limit.clamp(1, 500);
+    sq.limit = limit.clamp(1, 4000);
     sq.offset = offset;
     app.store.search(&sq).map_err(err)
 }
@@ -264,6 +267,16 @@ struct LaunchReport {
     exit_code: Option<i32>,
     duration_ms: Option<i64>,
     executed: bool,
+}
+
+/// 星标开关（GUI 详情区那颗星 / 快捷键）
+#[tauri::command]
+fn set_favorite(app: State<App>, id: i64, on: bool) -> R<()> {
+    let n = app.store.set_favorite(id, on).map_err(err)?;
+    if n == 0 {
+        return Err(format!("工具 #{id} 不存在"));
+    }
+    Ok(())
 }
 
 #[tauri::command]
@@ -1313,6 +1326,7 @@ fn main() {
             icon_for,
             icons_available,
             review,
+            set_favorite,
             launch_tool,
             probe_import,
             import_tool,

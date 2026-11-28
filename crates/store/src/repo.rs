@@ -136,6 +136,16 @@ pub fn upsert_tool(conn: &Connection, t: &Tool) -> Result<i64> {
     Ok(id)
 }
 
+/// 星标（收藏）。只动 favorite 一列：它是"人的判断"，不该被扫描/重扫覆盖，
+/// 所以单独一条语句，而不是走 upsert_tool（那条 UPDATE 分支碰不到 favorite）。
+pub fn set_favorite(conn: &Connection, id: i64, on: bool) -> Result<usize> {
+    let n = conn.execute(
+        "UPDATE tools SET favorite=?2 WHERE id=?1",
+        params![id, on as i64],
+    )?;
+    Ok(n)
+}
+
 pub fn delete_tool(conn: &Connection, id: i64) -> Result<()> {
     conn.execute("DELETE FROM tools_fts WHERE rowid=?1", params![id])?;
     conn.execute("DELETE FROM tools WHERE id=?1", params![id])?;

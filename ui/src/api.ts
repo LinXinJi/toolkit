@@ -19,6 +19,8 @@ export interface ToolSummary {
 
 export interface Counts {
   confirmed: number;
+  /** 星标数 */
+  favorites: number;
   pending: number;
   /** 已丢弃（墓碑）计数 */
   rejected: number;
@@ -265,6 +267,7 @@ export const api = {
   pending: (limit = 200) => invoke<ToolSummary[]>("pending", { limit }),
   kindCounts: (q: string) => invoke<KindCount[]>("kind_counts", { q }),
   detail: (id: number) => invoke<Tool | null>("tool_detail", { id }),
+  setFavorite: (id: number, on: boolean) => invoke<void>("set_favorite", { id, on }),
   review: (ids: number[], action: "accept" | "reject" | "pending") =>
     invoke<number>("review", { ids, action }),
   launch: (id: number, dryRun: boolean) =>
