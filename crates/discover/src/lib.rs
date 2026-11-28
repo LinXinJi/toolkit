@@ -11,6 +11,7 @@
 
 pub mod appx;
 pub mod docs;
+pub mod ignore;
 pub mod registry;
 pub mod start_menu;
 
@@ -47,7 +48,8 @@ pub struct ScanOptions {
     pub force: bool,
     /// 每批并行探测的文件数（也是写事务的粒度）
     pub batch: usize,
-    pub skip_dirs: Vec<String>,
+    /// 噪音过滤规则：目录名 / 文件名 / 路径前缀（见 discover::ignore）
+    pub ignore: ignore::IgnoreRules,
     /// 只统计不写库
     pub dry_run: bool,
     /// 取消令牌：置位后尽快停止遍历（GUI 的"取消"按钮用）
@@ -60,14 +62,7 @@ impl Default for ScanOptions {
             max_depth: None,
             force: false,
             batch: 500,
-            skip_dirs: vec![
-                "WinSxS".into(),
-                "$RECYCLE.BIN".into(),
-                "System Volume Information".into(),
-                "node_modules".into(),
-                ".git".into(),
-                "Installer".into(),
-            ],
+            ignore: ignore::IgnoreRules::default(),
             dry_run: false,
             cancel: None,
         }
@@ -80,6 +75,8 @@ pub struct ScanStats {
     pub seen: u64,
     /// 扩展名不感兴趣，跳过
     pub ignored: u64,
+    /// 命中忽略规则（清音），未探测
+    pub noise: u64,
     /// 指纹命中，未探测
     pub skipped_cached: u64,
     /// 实际探测了 PE 头的文件
@@ -98,9 +95,10 @@ pub struct ScanStats {
 impl ScanStats {
     pub fn note(&self) -> String {
         format!(
-            "seen={} ignored={} cached={} probed={} tools={} err={} {}ms{}",
+            "seen={} ignored={} noise={} cached={} probed={} tools={} err={} {}ms{}",
             self.seen,
             self.ignored,
+            self.noise,
             self.skipped_cached,
             self.probed,
             self.tools_found,
@@ -210,11 +208,9 @@ pub fn scan_path(
         if e.depth() == 0 || !e.file_type().is_dir() {
             return true;
         }
-        let name = e.file_name().to_string_lossy().to_ascii_lowercase();
-        !opts
-            .skip_dirs
-            .iter()
-            .any(|s| s.to_ascii_lowercase() == name)
+        let name = e.file_name().to_string_lossy();
+        // 目录名命中规则 → 整棵子树不遍历（conda 的 site-packages 就死在这）
+        !opts.ignore.matches_dir(&name)
     });
 
     // 遍历阶段也要按时间上报：只在"凑够 500 个候选"时才回调，会让
@@ -249,6 +245,12 @@ pub fn scan_path(
         let path = entry.path();
         if !is_tool_file(path) {
             stats.ignored += 1;
+            continue;
+        }
+        // 文件名命中规则 → 不探测、不入队（activate.bat / unins000.exe 这类）
+        let file_name = entry.file_name().to_string_lossy().to_string();
+        if opts.ignore.matches_name(&file_name) {
+            stats.noise += 1;
             continue;
         }
 
@@ -493,6 +495,7 @@ pub fn scan_path_env(
             Ok(s) => {
                 agg.seen += s.seen;
                 agg.ignored += s.ignored;
+                agg.noise += s.noise;
                 agg.skipped_cached += s.skipped_cached;
                 agg.probed += s.probed;
                 agg.tools_found += s.tools_found;
@@ -645,6 +648,43 @@ mod tests {
         )
         .unwrap();
         assert_eq!(s.tools_found, 1, "PATH 目录只看一层: {s:?}");
+    }
+
+    #[test]
+    fn ignore_rules_keep_noise_out_of_queue() {
+        // 复现用户现场：conda 环境目录里的 activate 脚本 + site-packages + 卸载器
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path().join("miniconda3");
+        std::fs::create_dir_all(dir.join("Scripts")).unwrap();
+        std::fs::create_dir_all(dir.join("Lib/site-packages/torch/bin")).unwrap();
+        std::fs::write(dir.join("Scripts/activate.bat"), b"@echo off").unwrap();
+        std::fs::write(dir.join("Scripts/deactivate.bat"), b"@echo off").unwrap();
+        write_fake_pe(&dir.join("Scripts/conda.exe"));
+        write_fake_pe(&dir.join("Scripts/unins000.exe"));
+        write_fake_pe(&dir.join("Lib/site-packages/torch/bin/packaged.exe"));
+
+        let store = open_store(&tmp.path().join("data"));
+        let s = scan_path(&store, &dir, RootKind::Dir, &ScanOptions::default(), |_| {}).unwrap();
+
+        assert_eq!(s.tools_found, 1, "只该剩下 conda.exe: {s:?}");
+        assert_eq!(s.noise, 3, "activate/deactivate/unins000 应算噪音: {s:?}");
+        let pending = store
+            .count_review(toolkit_core::model::ReviewState::Pending)
+            .unwrap();
+        assert_eq!(pending, 1, "噪音不该进待确认队列");
+
+        // 规则清空后噪音重新出现（证明是规则在起作用，不是扩展名白名单）
+        let opts = ScanOptions {
+            force: true,
+            ignore: super::ignore::IgnoreRules {
+                dirs: Vec::new(),
+                names: Vec::new(),
+                paths: Vec::new(),
+            },
+            ..Default::default()
+        };
+        let s2 = scan_path(&store, &dir, RootKind::Dir, &opts, |_| {}).unwrap();
+        assert!(s2.tools_found > 1, "清空规则后应该都能看到: {s2:?}");
     }
 
     #[test]

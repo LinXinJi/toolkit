@@ -253,8 +253,11 @@ fn main() -> Result<()> {
             doctor(&store, &data)?;
             if bundle {
                 let path = diag::bundle(&store, &data, bundle_out)?;
-                println!("
-诊断包已生成 → {}", path.display());
+                println!(
+                    "
+诊断包已生成 → {}",
+                    path.display()
+                );
                 println!("（已脱敏：Key/token 类设置显示为 ***，用户目录换成 %USERPROFILE%）");
             }
             Ok(())
@@ -289,9 +292,7 @@ fn main() -> Result<()> {
             start_menu,
             apps,
             dry_run,
-        } => discover(
-            &store, registry, app_paths, path, start_menu, apps, dry_run,
-        ),
+        } => discover(&store, registry, app_paths, path, start_menu, apps, dry_run),
         Cmd::Launch {
             tool,
             args,
@@ -474,6 +475,8 @@ fn scan(
         max_depth: if env_mode { Some(1) } else { depth },
         force,
         dry_run,
+        // 规则存在 settings.scan.ignore（GUI 里可编辑），CLI 与 GUI 共用同一份
+        ignore: toolkit_discover::ignore::load(store),
         ..Default::default()
     };
     let kind = if env_mode {
@@ -684,7 +687,6 @@ fn human_bytes(n: u64) -> String {
     }
 }
 
-
 // ── M2：自动发现 / 启动 / 来源查看 ────────────────────────────────────────
 
 fn discover(
@@ -717,7 +719,10 @@ fn discover(
     if all || app_paths {
         println!("扫描 App Paths…");
         let st = toolkit_discover::registry::scan_app_paths(store, dry_run, |_| {})?;
-        println!("  条目 {} → 工具 {}，{} ms", st.entries, st.tools, st.elapsed_ms);
+        println!(
+            "  条目 {} → 工具 {}，{} ms",
+            st.entries, st.tools, st.elapsed_ms
+        );
         total_tools += st.tools;
     }
     if all || start_menu {
@@ -746,12 +751,13 @@ fn discover(
         println!("扫描 %PATH% 目录…");
         let opts = toolkit_discover::ScanOptions {
             dry_run,
+            ignore: toolkit_discover::ignore::load(store),
             ..Default::default()
         };
         let st = toolkit_discover::scan_path_env(store, &opts, dry_run, |_| {})?;
         println!(
-            "  文件 {} → 工具 {}（跳缓存 {}），{} ms",
-            st.seen, st.tools_found, st.skipped_cached, st.elapsed_ms
+            "  文件 {} → 工具 {}（清音 {}，跳缓存 {}），{} ms",
+            st.seen, st.tools_found, st.noise, st.skipped_cached, st.elapsed_ms
         );
         total_tools += st.tools_found;
     }
@@ -771,7 +777,9 @@ fn discover(
     println!();
     println!("库内：已确认 {confirmed} 条 / 待确认 {pending} 条");
     if pending > 0 {
-        println!("用 `toolkit review` 逐条确认，或用 `toolkit review --accept-all --source registry`。");
+        println!(
+            "用 `toolkit review` 逐条确认，或用 `toolkit review --accept-all --source registry`。"
+        );
     }
     Ok(())
 }
@@ -823,10 +831,7 @@ fn sources(store: &Store, key: &str) -> Result<()> {
         return Ok(());
     }
     // 中文双宽：表头列宽要比数据列少「汉字数」
-    println!(
-        "  {:<8} {:<4} {:<6} 来源引用",
-        "渠道", "等级", "置信度"
-    );
+    println!("  {:<8} {:<4} {:<6} 来源引用", "渠道", "等级", "置信度");
     for s in list {
         println!(
             "  {:<10} {:<6} {:<8.2} {}",
@@ -845,7 +850,6 @@ fn sources(store: &Store, key: &str) -> Result<()> {
     println!("\n等级说明：A 包管理器可复现 / B 官方 URL / C 便携包 / D msi·商店 / E 仅人工");
     Ok(())
 }
-
 
 // ── M2.5：换机还原 ────────────────────────────────────────────────────────
 
@@ -928,7 +932,11 @@ fn restore(
     let sum = toolkit_install::execute(store, &plan, &adapters, &opts, |item, out| {
         if let Some(o) = out {
             let mark = if o.ok { "✔" } else { "✘" };
-            println!("  {mark} {:<24} {}", truncate(&item.name, 22), o.command_line);
+            println!(
+                "  {mark} {:<24} {}",
+                truncate(&item.name, 22),
+                o.command_line
+            );
         }
     })?;
     println!("\n{}", sum.line());
@@ -936,12 +944,18 @@ fn restore(
         println!("运行记录 #{id}（中断可用 `toolkit restore --resume {id}` 续跑）");
     }
     if sum.failed > 0 {
-        println!("有 {} 项失败，人工清单见上；用 `toolkit restore --manual-only` 可只看人工部分。", sum.failed);
+        println!(
+            "有 {} 项失败，人工清单见上；用 `toolkit restore --manual-only` 可只看人工部分。",
+            sum.failed
+        );
     }
     Ok(())
 }
 
-fn print_restore_item(item: &toolkit_install::PlanItem, out: Option<&toolkit_install::AdapterOutcome>) {
+fn print_restore_item(
+    item: &toolkit_install::PlanItem,
+    out: Option<&toolkit_install::AdapterOutcome>,
+) {
     let act = match item.action {
         toolkit_install::Action::Install => "安装",
         toolkit_install::Action::Manual => "人工",
@@ -977,7 +991,9 @@ fn export_manifest(store: &Store, data: &DataDir, out: Option<PathBuf>) -> Resul
     for (tier, n) in by_tier {
         println!("  等级 {tier}: {n} 个");
     }
-    println!("\n提示：这份清单可以进 git；换机后 `toolkit import --manifest <路径>` 即可把来源补回来。");
+    println!(
+        "\n提示：这份清单可以进 git；换机后 `toolkit import --manifest <路径>` 即可把来源补回来。"
+    );
     Ok(())
 }
 
@@ -992,16 +1008,21 @@ fn import_manifest(store: &Store, path: PathBuf) -> Result<()> {
         m.tools.len()
     );
     let rep = toolkit_install::manifest::import_sources(store, &m)?;
-    println!("\n匹配到 {} 个已有工具，补入来源 {} 条", rep.matched, rep.sources_added);
+    println!(
+        "\n匹配到 {} 个已有工具，补入来源 {} 条",
+        rep.matched, rep.sources_added
+    );
     if !rep.unmatched.is_empty() {
-        println!("未匹配 {} 个（库里没有同名/同 uid 的工具，未做任何改动）：", rep.unmatched.len());
+        println!(
+            "未匹配 {} 个（库里没有同名/同 uid 的工具，未做任何改动）：",
+            rep.unmatched.len()
+        );
         for n in rep.unmatched.iter().take(20) {
             println!("  · {n}");
         }
     }
     Ok(())
 }
-
 
 // ── 图标提取（M1.5b）──────────────────────────────────────────────────────
 
@@ -1032,7 +1053,6 @@ fn icon(store: &Store, data: &DataDir, key: &str, out: Option<PathBuf>) -> Resul
     );
     Ok(())
 }
-
 
 // ── 离线包仓（docs/02 §3.2）───────────────────────────────────────────────
 
@@ -1124,7 +1144,9 @@ fn pkg(store: &Store, data: &DataDir, action: PkgCmd) -> Result<()> {
                 &a.row.sha256[..12]
             );
             if tool_id.is_none() {
-                println!("提示：没关联工具，换机还原时不会自动用上它；可用 `--tool <工具>` 重新登记。");
+                println!(
+                    "提示：没关联工具，换机还原时不会自动用上它；可用 `--tool <工具>` 重新登记。"
+                );
             }
             Ok(())
         }
@@ -1168,13 +1190,12 @@ fn pkg(store: &Store, data: &DataDir, action: PkgCmd) -> Result<()> {
             for (a, ok) in &results {
                 println!("  {} {}", if *ok { "✔" } else { "✘" }, a.filename);
             }
-            println!(
-                "\n校验完成：{} 个包，{} 个有问题",
-                results.len(),
-                bad.len()
-            );
+            println!("\n校验完成：{} 个包，{} 个有问题", results.len(), bad.len());
             if !bad.is_empty() {
-                anyhow::bail!("有 {} 个包损坏或缺失（可 `pkg prune` 清理后重新缓存）", bad.len());
+                anyhow::bail!(
+                    "有 {} 个包损坏或缺失（可 `pkg prune` 清理后重新缓存）",
+                    bad.len()
+                );
             }
             Ok(())
         }
@@ -1208,7 +1229,6 @@ fn pkg(store: &Store, data: &DataDir, action: PkgCmd) -> Result<()> {
         }
     }
 }
-
 
 // ── 文档索引（M3）─────────────────────────────────────────────────────────
 
@@ -1268,7 +1288,10 @@ fn doccmd(store: &Store, data: &DataDir, action: DocCmd) -> Result<()> {
                 println!("还没有索引任何文档。用 `toolkit doc discover --all` 试试。");
                 return Ok(());
             }
-            println!("{:>4}  {:<6} {:<8} {:<10} 标题", "ID", "工具", "类型", "正文");
+            println!(
+                "{:>4}  {:<6} {:<8} {:<10} 标题",
+                "ID", "工具", "类型", "正文"
+            );
             for d in &rows {
                 let has_text = toolkit_discover::docs::read_doc_text(&data.root, d.id).is_some();
                 println!(
@@ -1317,9 +1340,21 @@ fn doccmd(store: &Store, data: &DataDir, action: DocCmd) -> Result<()> {
                 anyhow::bail!("文档 #{id} 不存在");
             };
             println!("标题   {}", d.title);
-            println!("类型   {}   工具 {}", d.kind, d.tool_id.map(|t| t.to_string()).unwrap_or_else(|| "-".into()));
+            println!(
+                "类型   {}   工具 {}",
+                d.kind,
+                d.tool_id
+                    .map(|t| t.to_string())
+                    .unwrap_or_else(|| "-".into())
+            );
             println!("位置   {}", d.uri);
-            println!("大小   {}   修改 {}", human_bytes(d.bytes.unwrap_or(0) as u64), d.mtime.map(toolkit_platform::fmt_ms).unwrap_or_else(|| "-".into()));
+            println!(
+                "大小   {}   修改 {}",
+                human_bytes(d.bytes.unwrap_or(0) as u64),
+                d.mtime
+                    .map(toolkit_platform::fmt_ms)
+                    .unwrap_or_else(|| "-".into())
+            );
             match toolkit_discover::docs::read_doc_text(&data.root, id) {
                 Some(text) => {
                     println!("──────────────────────────────────────────");
@@ -1331,7 +1366,9 @@ fn doccmd(store: &Store, data: &DataDir, action: DocCmd) -> Result<()> {
                         println!("…（共 {total} 行，只显示前 40 行）");
                     }
                 }
-                None => println!("\n（这类文档没有抽取正文：PDF/CHM 请用 `doc open` 交给系统程序打开）"),
+                None => {
+                    println!("\n（这类文档没有抽取正文：PDF/CHM 请用 `doc open` 交给系统程序打开）")
+                }
             }
             Ok(())
         }
@@ -1400,7 +1437,12 @@ fn doc_discover(
         if !yes {
             println!("{}（{} 篇候选）", t.name, cands.len());
             for c in &cands {
-                println!("   {:>8}  {}  {}", c.kind, human_bytes(std::fs::metadata(&c.path).map(|m| m.len()).unwrap_or(0) as u64), c.path.display());
+                println!(
+                    "   {:>8}  {}  {}",
+                    c.kind,
+                    human_bytes(std::fs::metadata(&c.path).map(|m| m.len()).unwrap_or(0) as u64),
+                    c.path.display()
+                );
             }
             continue;
         }
@@ -1414,12 +1456,18 @@ fn doc_discover(
             }
         }
         if st.indexed > 0 {
-            println!("{}：索引 {} 篇（可全文检索 {} 篇）", t.name, st.indexed, st.text_docs);
+            println!(
+                "{}：索引 {} 篇（可全文检索 {} 篇）",
+                t.name, st.indexed, st.text_docs
+            );
         }
     }
 
     if !yes {
-        println!("\n以上为预览，共 {} 个工具。加 `--yes` 才会写入索引。", with_docs);
+        println!(
+            "\n以上为预览，共 {} 个工具。加 `--yes` 才会写入索引。",
+            with_docs
+        );
     } else {
         println!("\n完成：索引 {total_docs} 篇（其中 {total_text} 篇有正文可全文检索）");
         println!("试试 `toolkit doc search <关键词>`");
@@ -1445,9 +1493,13 @@ fn snippet(data_root: &std::path::Path, doc_id: i64, query: &str) -> Option<Stri
     let approx = (idx as f64 / text.len().max(1) as f64 * chars.len() as f64) as usize;
     let start = approx.saturating_sub(40);
     let end = (approx + 80).min(chars.len());
-    Some(chars[start..end].iter().collect::<String>().replace('\n', " "))
+    Some(
+        chars[start..end]
+            .iter()
+            .collect::<String>()
+            .replace('\n', " "),
+    )
 }
-
 
 // ── AI 辅助（M4）──────────────────────────────────────────────────────────
 
@@ -1505,11 +1557,21 @@ fn aicmd(store: &Store, data: &DataDir, action: AiCmd) -> Result<()> {
     match action {
         AiCmd::Status => {
             let st = toolkit_ai::status(store)?;
-            println!("已配置     {}", if st.configured { "是" } else { "否（运行 `toolkit ai config --key <KEY>`）" });
+            println!(
+                "已配置     {}",
+                if st.configured {
+                    "是"
+                } else {
+                    "否（运行 `toolkit ai config --key <KEY>`）"
+                }
+            );
             println!("接口       {}", st.base_url);
             println!("模型       {}", st.model);
             println!("今日用量   {} / {} token", st.tokens_today, st.daily_budget);
-            println!("累计调用   {} 次（输入 {} / 输出 {} token）", st.calls, st.tokens_in, st.tokens_out);
+            println!(
+                "累计调用   {} 次（输入 {} / 输出 {} token）",
+                st.calls, st.tokens_in, st.tokens_out
+            );
             println!("缓存条目   {}（命中不发请求、不花钱）", st.cache_entries);
             Ok(())
         }
@@ -1595,13 +1657,21 @@ fn ai_describe(
             .find(|d| d.kind == "readme" || d.kind == "manual")
             .and_then(|d| store.read_doc_text(d.id));
         let draft = toolkit_ai::tasks::describe(store, &cfg, t, excerpt.as_deref())?;
-        let flag = if draft.degraded { "（降级：模型输出非 JSON）" } else { "" };
+        let flag = if draft.degraded {
+            "（降级：模型输出非 JSON）"
+        } else {
+            ""
+        };
         println!(
             "{}  →  {}{}\n   标签：{}   分类：{}",
             truncate(&t.name, 28),
             draft.desc_short,
             flag,
-            if draft.tags.is_empty() { "-".to_string() } else { draft.tags.join(", ") },
+            if draft.tags.is_empty() {
+                "-".to_string()
+            } else {
+                draft.tags.join(", ")
+            },
             draft.category.clone().unwrap_or_else(|| "-".into())
         );
         if yes {
@@ -1613,9 +1683,16 @@ fn ai_describe(
                     Some(serde_json::Value::Object(m)) => m,
                     _ => serde_json::Map::new(),
                 };
-                map.insert("ai_tags".into(), serde_json::Value::Array(
-                    draft.tags.iter().map(|s| serde_json::Value::String(s.clone())).collect(),
-                ));
+                map.insert(
+                    "ai_tags".into(),
+                    serde_json::Value::Array(
+                        draft
+                            .tags
+                            .iter()
+                            .map(|s| serde_json::Value::String(s.clone()))
+                            .collect(),
+                    ),
+                );
                 updated.extra = Some(serde_json::Value::Object(map));
             }
             store.upsert_one(updated)?;

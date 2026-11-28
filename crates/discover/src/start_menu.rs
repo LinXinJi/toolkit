@@ -33,14 +33,10 @@ impl StartMenuStats {
 fn start_menu_dirs() -> Vec<PathBuf> {
     let mut dirs = Vec::new();
     if let Some(v) = std::env::var_os("ProgramData") {
-        dirs.push(
-            PathBuf::from(v).join(r"Microsoft\Windows\Start Menu\Programs"),
-        );
+        dirs.push(PathBuf::from(v).join(r"Microsoft\Windows\Start Menu\Programs"));
     }
     if let Some(v) = std::env::var_os("APPDATA") {
-        dirs.push(
-            PathBuf::from(v).join(r"Microsoft\Windows\Start Menu\Programs"),
-        );
+        dirs.push(PathBuf::from(v).join(r"Microsoft\Windows\Start Menu\Programs"));
     }
     dirs.into_iter().filter(|d| d.is_dir()).collect()
 }
@@ -113,7 +109,8 @@ pub fn scan_start_menu(
             let mut tool = match &target {
                 Some(t) => {
                     st.resolved += 1;
-                    let mut t2 = Tool::from_path(t, now).unwrap_or_else(|_| fallback_tool(path, &stem, now));
+                    let mut t2 =
+                        Tool::from_path(t, now).unwrap_or_else(|_| fallback_tool(path, &stem, now));
                     // 显示名用快捷方式名（比 exe 名更贴近用户认知）
                     t2.name = stem.clone();
                     if let Some(d) = info.as_ref().and_then(|i| i.description.clone()) {
@@ -192,8 +189,8 @@ pub fn scan_start_menu(
 
 fn fallback_tool(lnk: &Path, name: &str, now: i64) -> Tool {
     let mut t = Tool::from_path(lnk, now).unwrap_or_else(|_| {
-        let mut f = Tool::from_path(Path::new("C:\\shortcut.lnk"), now)
-            .expect("兜底路径必然可构造");
+        let mut f =
+            Tool::from_path(Path::new("C:\\shortcut.lnk"), now).expect("兜底路径必然可构造");
         f.name = name.to_string();
         f.path = Some(lnk.display().to_string());
         f.path_key = path_key(lnk);

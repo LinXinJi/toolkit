@@ -536,7 +536,6 @@ fn run_query(
     Ok(out)
 }
 
-
 // ── 审核队列（docs/04 §2）─────────────────────────────────────────────────
 
 pub fn list_pending(conn: &Connection, limit: usize) -> Result<Vec<Tool>> {
@@ -841,7 +840,6 @@ fn map_snapshot(row: &Row<'_>) -> rusqlite::Result<ConfigSnapshot> {
     })
 }
 
-
 // ── 换机还原（docs/02）────────────────────────────────────────────────────
 
 #[derive(Debug, Clone, PartialEq)]
@@ -882,8 +880,18 @@ pub fn insert_restore_item(conn: &Connection, i: &RestoreItemRow) -> Result<()> 
             status, exit_code, log, started, finished)
          VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12)",
         params![
-            i.run_id, i.tool_id, i.ord, i.action, i.channel, i.reference, i.resolved_version,
-            i.status, i.exit_code, i.log, i.started, i.finished
+            i.run_id,
+            i.tool_id,
+            i.ord,
+            i.action,
+            i.channel,
+            i.reference,
+            i.resolved_version,
+            i.status,
+            i.exit_code,
+            i.log,
+            i.started,
+            i.finished
         ],
     )?;
     Ok(())
@@ -979,7 +987,6 @@ pub fn list_confirmed(conn: &Connection, limit: usize) -> Result<Vec<Tool>> {
     Ok(out)
 }
 
-
 // ── 离线安装包仓（docs/02 §3.2）──────────────────────────────────────────
 
 #[derive(Debug, Clone, PartialEq)]
@@ -997,8 +1004,7 @@ pub struct ArtifactRow {
     pub origin: Option<String>,
 }
 
-const ARTIFACT_COLS: &str =
-    "id, sha256, tool_id, filename, bytes, kind, url, fetched_at, origin";
+const ARTIFACT_COLS: &str = "id, sha256, tool_id, filename, bytes, kind, url, fetched_at, origin";
 
 pub fn insert_artifact(conn: &Connection, a: &ArtifactRow) -> Result<i64> {
     conn.prepare_cached(
@@ -1065,11 +1071,11 @@ pub fn delete_artifact(conn: &Connection, id: i64) -> Result<()> {
 }
 
 pub fn artifacts_total_bytes(conn: &Connection) -> Result<i64> {
-    Ok(conn.query_row(
-        "SELECT ifnull(sum(bytes),0) FROM artifacts",
-        [],
-        |r| r.get(0),
-    )?)
+    Ok(
+        conn.query_row("SELECT ifnull(sum(bytes),0) FROM artifacts", [], |r| {
+            r.get(0)
+        })?,
+    )
 }
 
 fn map_artifact(row: &Row<'_>) -> rusqlite::Result<ArtifactRow> {
@@ -1085,7 +1091,6 @@ fn map_artifact(row: &Row<'_>) -> rusqlite::Result<ArtifactRow> {
         origin: row.get(8)?,
     })
 }
-
 
 // ── 文档（docs / docs_fts）────────────────────────────────────────────────
 
@@ -1176,10 +1181,8 @@ pub fn upsert_doc(conn: &Connection, d: &DocRow, body: &str) -> Result<i64> {
     conn.execute("DELETE FROM docs_fts WHERE rowid=?1", params![id])?;
     let title_tokens = index_tokens(&d.title);
     let body_tokens = index_tokens(body);
-    conn.prepare_cached(
-        "INSERT INTO docs_fts(rowid, title, body) VALUES (?1, ?2, ?3)",
-    )?
-    .execute(params![id, title_tokens, body_tokens])?;
+    conn.prepare_cached("INSERT INTO docs_fts(rowid, title, body) VALUES (?1, ?2, ?3)")?
+        .execute(params![id, title_tokens, body_tokens])?;
     Ok(id)
 }
 

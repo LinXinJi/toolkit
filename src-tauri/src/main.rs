@@ -11,14 +11,14 @@
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Emitter, State};
 
-use toolkit_core::model::{ReviewState, Tool, ToolSummary};
+use toolkit_ai as ai;
+use toolkit_core::model::{ReviewState, ShellKind, Tool, ToolKind, ToolSummary};
 use toolkit_core::query::{self, SearchQuery};
 use toolkit_platform::portable::{exe_dir, DataDir};
 use toolkit_store::Store;
-use toolkit_ai as ai;
 
 struct App {
     store: Arc<Store>,
@@ -274,6 +274,153 @@ fn launch_tool(app: State<App>, id: i64, dry_run: bool) -> R<LaunchReport> {
     })
 }
 
+// ── 手动导入（CLI 的 7 步向导在 GUI 的对应物）───────────────────────────
+//
+// 业务逻辑全在 toolkit-manual 里（壳的硬约束：这里不写业务逻辑）。
+// 这里只做两件事：把 IPC 参数翻译成 Draft，把返回值翻译回前端类型。
+
+/// 表单提交的草稿：每一项都是用户能改的
+#[derive(Deserialize)]
+struct ImportDraft {
+    path: String,
+    #[serde(default)]
+    name: String,
+    /// 空 = 用探测器判定
+    #[serde(default)]
+    kind: String,
+    #[serde(default)]
+    args: Vec<String>,
+    #[serde(default)]
+    cwd: Option<String>,
+    #[serde(default)]
+    shell: String,
+    #[serde(default)]
+    elevate: bool,
+    #[serde(default)]
+    desc_short: Option<String>,
+    #[serde(default)]
+    desc_long: Option<String>,
+    /// 用户在表单里显式改过版本号（否则用 PE 读到的）
+    #[serde(default)]
+    version: Option<String>,
+}
+
+/// 识别一个路径：只读文件头，**不执行、不写库**
+#[tauri::command]
+fn probe_import(app: State<App>, path: String) -> R<toolkit_manual::Preview> {
+    toolkit_manual::preview(&app.store, &path).map_err(err)
+}
+
+/// 真正写入：写进去就是 `confirmed`（你亲手确认过）
+#[tauri::command]
+fn import_tool(app: State<App>, draft: ImportDraft) -> R<ToolSummary> {
+    let kind = draft.kind.trim();
+    let d = toolkit_manual::Draft {
+        path: draft.path,
+        name: draft.name,
+        kind: if kind.is_empty() {
+            None
+        } else {
+            Some(ToolKind::parse(kind))
+        },
+        args: draft.args,
+        cwd: draft.cwd,
+        shell: Some(ShellKind::parse(draft.shell.trim())),
+        elevate: draft.elevate,
+        desc_short: draft.desc_short,
+        desc_long: draft.desc_long,
+        version: draft.version,
+    };
+    let saved = toolkit_manual::import(&app.store, &d, toolkit_platform::now_ms()).map_err(err)?;
+    Ok(ToolSummary {
+        id: saved.id.unwrap_or(0),
+        name: saved.name,
+        kind: saved.kind,
+        version: saved.version,
+        path: saved.path,
+        desc_short: saved.desc_short,
+        icon_key: saved.icon_key,
+        favorite: saved.favorite,
+        use_score: saved.use_score,
+        status: saved.status,
+        last_launched: saved.last_launched,
+    })
+}
+
+// ── 噪音规则（可编辑）──────────────────────────────────────────────
+
+#[derive(Serialize)]
+struct IgnorePayload {
+    /// 当前生效规则（没存过就是默认值）
+    rules: toolkit_discover::ignore::IgnoreRules,
+    /// 内置默认，前端"恢复默认"用
+    defaults: toolkit_discover::ignore::IgnoreRules,
+    /// 待确认队列里被现有规则命中的条数（清理前先给个数）
+    matched: i64,
+    pending: i64,
+}
+
+fn count_rules_hit(app: &App) -> R<(i64, i64)> {
+    let rules = toolkit_discover::ignore::load(&app.store);
+    let all = app.store.list_pending(1_000_000).map_err(err)?;
+    let matched = all
+        .iter()
+        .filter(|t| {
+            t.path
+                .as_deref()
+                .map(|p| rules.matches_path(std::path::Path::new(p)))
+                .unwrap_or(false)
+        })
+        .count() as i64;
+    Ok((matched, all.len() as i64))
+}
+
+#[tauri::command]
+fn ignore_rules(app: State<App>) -> R<IgnorePayload> {
+    let (matched, pending) = count_rules_hit(&app)?;
+    Ok(IgnorePayload {
+        rules: toolkit_discover::ignore::load(&app.store),
+        defaults: toolkit_discover::ignore::IgnoreRules::default(),
+        matched,
+        pending,
+    })
+}
+
+#[tauri::command]
+fn set_ignore_rules(
+    app: State<App>,
+    dirs: Vec<String>,
+    names: Vec<String>,
+    paths: Vec<String>,
+) -> R<IgnorePayload> {
+    let rules = toolkit_discover::ignore::IgnoreRules { dirs, names, paths };
+    toolkit_discover::ignore::save(&app.store, &rules).map_err(err)?;
+    ignore_rules(app)
+}
+
+/// 按当前规则把待确认里的噪音打成墓碑（可恢复，不是真删除）
+#[tauri::command]
+fn purge_pending_noise(app: State<App>) -> R<IgnorePayload> {
+    let rules = toolkit_discover::ignore::load(&app.store);
+    let all = app.store.list_pending(1_000_000).map_err(err)?;
+    let ids: Vec<i64> = all
+        .iter()
+        .filter(|t| {
+            t.path
+                .as_deref()
+                .map(|p| rules.matches_path(std::path::Path::new(p)))
+                .unwrap_or(false)
+        })
+        .filter_map(|t| t.id)
+        .collect();
+    if !ids.is_empty() {
+        app.store
+            .set_review(ids, ReviewState::Rejected, Some("忽略规则".to_string()))
+            .map_err(err)?;
+    }
+    ignore_rules(app)
+}
+
 // ── 发现（后台线程 + 事件推进度）─────────────────────────────────────────
 
 /// 启动一轮发现，立刻返回；进度通过 `tk://progress` 事件推送。
@@ -377,7 +524,10 @@ fn run_discover(
     }
     if path_env {
         emit_progress(handle, "path_env", "扫描 %PATH% 目录…", 0, 0, false, "");
-        let opts = toolkit_discover::ScanOptions::default();
+        let opts = toolkit_discover::ScanOptions {
+            ignore: toolkit_discover::ignore::load(store),
+            ..Default::default()
+        };
         let msg = match toolkit_discover::scan_path_env(store, &opts, false, |s| {
             emit_progress(
                 handle,
@@ -390,8 +540,8 @@ fn run_discover(
             );
         }) {
             Ok(st) => format!(
-                "%PATH%：文件 {} → 工具 {}（跳缓存 {}）",
-                st.seen, st.tools_found, st.skipped_cached
+                "%PATH%：文件 {} → 工具 {}（清音 {}，跳缓存 {}）",
+                st.seen, st.tools_found, st.noise, st.skipped_cached
             ),
             Err(e) => format!("%PATH% 扫描失败：{e}"),
         };
@@ -414,47 +564,10 @@ fn run_discover(
 
 // ── 目录扫描（同样后台 + 进度）───────────────────────────────────────────
 
-/// 展开 %VAR% 形式的路径（用户从资源管理器复制来的路径常带变量或引号）
-fn expand_env(raw: &str) -> String {
-    let mut out = String::with_capacity(raw.len());
-    let bytes: Vec<char> = raw.chars().collect();
-    let mut i = 0;
-    while i < bytes.len() {
-        if bytes[i] == '%' {
-            if let Some(end) = bytes[i + 1..].iter().position(|c| *c == '%') {
-                let name: String = bytes[i + 1..i + 1 + end].iter().collect();
-                if let Ok(v) = std::env::var(&name) {
-                    out.push_str(&v);
-                    i += end + 2;
-                    continue;
-                }
-            }
-        }
-        out.push(bytes[i]);
-        i += 1;
-    }
-    out
-}
-
-/// 清洗用户输入的扫描路径：引号、首尾空白、结尾分隔符、%VAR%
-///
-/// 从资源管理器"复制为路径"贴过来常带引号，用户手打常带尾反斜杠，
-/// 这些都按同一路径处理，不该报"不是目录"。
+/// 清洗用户输入的路径：引号、首尾空白、结尾分隔符、%VAR%。
+/// 实现在 toolkit-platform::paths（CLI 与 GUI 共用同一份，别在这儿长第二份）
 fn clean_scan_path(raw: &str) -> PathBuf {
-    let trimmed = raw.trim();
-    let unquoted = trimmed
-        .trim_start_matches('"')
-        .trim_end_matches('"')
-        .trim_start_matches('\'')
-        .trim_end_matches('\'')
-        .trim();
-    let expanded = expand_env(unquoted);
-    // 只去掉结尾多余分隔符；盘符根（C:\）要保留
-    let mut p = expanded.trim_end_matches(['\\', '/']).to_string();
-    if p.len() == 2 && p.ends_with(':') {
-        p.push('\\');
-    }
-    PathBuf::from(p)
+    toolkit_platform::paths::clean_input_path(raw)
 }
 
 #[tauri::command]
@@ -484,6 +597,8 @@ fn start_scan(handle: AppHandle, app: State<App>, path: String, force: bool) -> 
         let opts = toolkit_discover::ScanOptions {
             force,
             cancel: Some(cancel.clone()),
+            // 忽略规则存在 settings 里，界面可编辑；扫描与“清理噪音”共用同一份
+            ignore: toolkit_discover::ignore::load(&store),
             ..Default::default()
         };
 
@@ -504,8 +619,8 @@ fn start_scan(handle: AppHandle, app: State<App>, path: String, force: bool) -> 
                         s.probed,
                         false,
                         &format!(
-                            "已看 {} 个文件 · 探测 {} · 命中工具 {} · 跳缓存 {}",
-                            s.seen, s.probed, s.tools_found, s.skipped_cached
+                            "已看 {} 个文件 · 探测 {} · 命中工具 {} · 清音 {} · 跳缓存 {}",
+                            s.seen, s.probed, s.tools_found, s.noise, s.skipped_cached
                         ),
                     );
                 },
@@ -528,8 +643,8 @@ fn start_scan(handle: AppHandle, app: State<App>, path: String, force: bool) -> 
                     format!("扫描完成：{} 个文件里没有可识别的工具", st.seen)
                 } else {
                     format!(
-                        "扫描完成：文件 {} → 工具 {}（跳缓存 {}，失败 {}）",
-                        st.seen, st.tools_found, st.skipped_cached, st.errors
+                        "扫描完成：文件 {} → 工具 {}（清音 {}，跳缓存 {}，失败 {}）",
+                        st.seen, st.tools_found, st.noise, st.skipped_cached, st.errors
                     )
                 }
             }
@@ -576,7 +691,6 @@ fn cancel_scan(app: State<App>) -> R<bool> {
     }
 }
 
-
 // ── 文档（M3b）────────────────────────────────────────────────────────────
 
 #[derive(Serialize)]
@@ -618,11 +732,7 @@ fn doc_text(app: State<App>, doc_id: i64) -> R<DocText> {
         Some(text) => {
             let total = text.lines().count();
             let limit = 400;
-            let shown: String = text
-                .lines()
-                .take(limit)
-                .collect::<Vec<_>>()
-                .join("\n");
+            let shown: String = text.lines().take(limit).collect::<Vec<_>>().join("\n");
             Ok(DocText {
                 truncated: total > limit,
                 total_lines: total,
@@ -668,13 +778,17 @@ fn doc_index_tool(app: State<App>, tool_id: i64) -> R<String> {
     let st = toolkit_discover::docs::index_tool_docs(&app.store, &data_root, &tool, false)
         .map_err(err)?;
     // 顺便抓一次 --help（CLI 工具最有用）
-    let help = toolkit_discover::docs::index_help_text(&app.store, &data_root, &tool)
-        .map_err(err)?;
+    let help =
+        toolkit_discover::docs::index_help_text(&app.store, &data_root, &tool).map_err(err)?;
     Ok(format!(
         "索引 {} 篇（可全文检索 {} 篇）{}",
         st.indexed,
         st.text_docs,
-        if help.is_some() { "，已抓取 --help" } else { "" }
+        if help.is_some() {
+            "，已抓取 --help"
+        } else {
+            ""
+        }
     ))
 }
 
@@ -827,6 +941,11 @@ fn main() {
             icons_available,
             review,
             launch_tool,
+            probe_import,
+            import_tool,
+            ignore_rules,
+            set_ignore_rules,
+            purge_pending_noise,
             start_discover,
             start_scan,
             cancel_scan,
@@ -846,45 +965,23 @@ fn main() {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use toolkit_platform::paths::clean_input_path;
+
+    // 清洗逻辑本身在 toolkit-platform::paths 里测过；这里只验"壳确实用的是它"，
+    // 防止哪天有人在壳里另写一份（历史上就有一份）
 
     #[test]
-    fn cleans_quoted_and_trailing_separator() {
-        // 从中日资源管理器"复制为路径"来的形式
-        assert_eq!(
-            clean_scan_path(r#""C:\Program Files\""#),
-            PathBuf::from(r"C:\Program Files")
-        );
-        assert_eq!(
-            clean_scan_path(r"C:\Program Files\\"),
-            PathBuf::from(r"C:\Program Files")
-        );
-        assert_eq!(clean_scan_path("  D:/Tools/  "), PathBuf::from("D:/Tools"));
-    }
-
-    #[test]
-    fn keeps_drive_root() {
-        assert_eq!(clean_scan_path(r"C:\"), PathBuf::from(r"C:\"));
-        assert_eq!(clean_scan_path("D:"), PathBuf::from(r"D:\"));
-    }
-
-    #[test]
-    fn expands_env_vars() {
-        // 用一定存在的变量做断言基准
-        let userprofile = std::env::var("USERPROFILE").unwrap_or_default();
-        if userprofile.is_empty() {
-            return;
+    fn clean_scan_path_delegates_to_platform() {
+        for raw in [
+            r#""C:\Program Files\""#,
+            r"C:\Program Files\\",
+            "  D:/Tools/  ",
+            r"C:\",
+            "D:",
+            "%USERPROFILE%",
+            "%NOT_A_REAL_VAR_XYZ%\\a",
+        ] {
+            assert_eq!(clean_scan_path(raw), clean_input_path(raw), "输入 {raw:?}");
         }
-        assert_eq!(
-            clean_scan_path("%USERPROFILE%"),
-            PathBuf::from(&userprofile)
-        );
-    }
-
-    #[test]
-    fn unknown_env_var_left_alone() {
-        assert_eq!(
-            clean_scan_path("%NOT_A_REAL_VAR_XYZ%\\a"),
-            PathBuf::from("%NOT_A_REAL_VAR_XYZ%\\a")
-        );
     }
 }

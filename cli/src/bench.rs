@@ -48,12 +48,7 @@ fn pct(sorted: &[f64], p: f64) -> f64 {
     sorted[idx.min(sorted.len() - 1)]
 }
 
-pub fn run(
-    tools: usize,
-    rounds: usize,
-    enforce: bool,
-    json: Option<PathBuf>,
-) -> Result<()> {
+pub fn run(tools: usize, rounds: usize, enforce: bool, json: Option<PathBuf>) -> Result<()> {
     let stamp = toolkit_platform::now_ms();
     let dir = std::env::temp_dir().join(format!("tk-bench-{stamp}"));
     let data = DataDir {
@@ -110,7 +105,9 @@ pub fn run(
     all.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
     let (p50, p95, max) = (pct(&all, 0.5), pct(&all, 0.95), pct(&all, 1.0));
 
-    let db_bytes = std::fs::metadata(data.db_path()).map(|m| m.len()).unwrap_or(0);
+    let db_bytes = std::fs::metadata(data.db_path())
+        .map(|m| m.len())
+        .unwrap_or(0);
     let count = store.count()?;
     drop(store);
 
@@ -119,13 +116,21 @@ pub fn run(
     println!("首次打开(建库)    {open_ms:.1} ms");
     println!("写入 {tools} 条     {insert_ms:.0} ms（{per_sec:.0} 条/秒）");
     println!("重开库(冷启动)    {reopen_ms:.1} ms");
-    println!("检索 p50/p95/max  {p50:.1} / {p95:.1} / {max:.1} ms（{} 次）", all.len());
-    println!("库大小           {:.1} MB", db_bytes as f64 / 1024.0 / 1024.0);
+    println!(
+        "检索 p50/p95/max  {p50:.1} / {p95:.1} / {max:.1} ms（{} 次）",
+        all.len()
+    );
+    println!(
+        "库大小           {:.1} MB",
+        db_bytes as f64 / 1024.0 / 1024.0
+    );
 
     // 5) 阈值判定
     let mut failures = Vec::new();
     if per_sec < MIN_WRITE_PER_SEC {
-        failures.push(format!("写入吞吐 {per_sec:.0} < {MIN_WRITE_PER_SEC:.0} 条/秒"));
+        failures.push(format!(
+            "写入吞吐 {per_sec:.0} < {MIN_WRITE_PER_SEC:.0} 条/秒"
+        ));
     }
     if p95 > MAX_SEARCH_P95_MS {
         failures.push(format!("检索 p95 {p95:.1} > {MAX_SEARCH_P95_MS:.0} ms"));

@@ -39,62 +39,62 @@ pub fn build_plan(store: &Store, filter: &PlanFilter) -> toolkit_store::Result<R
                 "UWP/商店应用，没有可复现的安装路径，不参与还原".to_string(),
             )
         } else if path_exists && !filter.include_present {
-                (
-                    Action::Skip,
-                    best.as_ref().map(|s| s.channel.clone()),
-                    best.as_ref().and_then(|s| s.reference.clone()),
-                    best.as_ref().map(|s| s.tier.clone()).unwrap_or_default(),
-                    best.as_ref().map(|s| s.confidence).unwrap_or(0.0),
-                    None,
-                    "记录路径在本机存在，视为已安装".to_string(),
-                )
-            } else if filter.manual_only {
-                (
-                    Action::Manual,
-                    best.as_ref().map(|s| s.channel.clone()),
-                    best.as_ref().and_then(|s| s.reference.clone()),
-                    best.as_ref().map(|s| s.tier.clone()).unwrap_or("E".into()),
-                    best.as_ref().map(|s| s.confidence).unwrap_or(0.0),
-                    None,
-                    "按 --manual-only 要求只出人工清单".to_string(),
-                )
-            } else {
-                match best {
-                    Some(s) if filter.tier_allowed(&s.tier) => {
-                        let resolved = s.version_pin.clone().or_else(|| tool.version.clone());
-                        (
-                            Action::Install,
-                            Some(s.channel.clone()),
-                            s.reference.clone(),
-                            s.tier.clone(),
-                            s.confidence,
-                            resolved,
-                            format!(
-                                "路径不存在；来源 {}/{}（置信度 {:.2}）",
-                                s.channel, s.tier, s.confidence
-                            ),
-                        )
-                    }
-                    Some(s) => (
-                        Action::Manual,
+            (
+                Action::Skip,
+                best.as_ref().map(|s| s.channel.clone()),
+                best.as_ref().and_then(|s| s.reference.clone()),
+                best.as_ref().map(|s| s.tier.clone()).unwrap_or_default(),
+                best.as_ref().map(|s| s.confidence).unwrap_or(0.0),
+                None,
+                "记录路径在本机存在，视为已安装".to_string(),
+            )
+        } else if filter.manual_only {
+            (
+                Action::Manual,
+                best.as_ref().map(|s| s.channel.clone()),
+                best.as_ref().and_then(|s| s.reference.clone()),
+                best.as_ref().map(|s| s.tier.clone()).unwrap_or("E".into()),
+                best.as_ref().map(|s| s.confidence).unwrap_or(0.0),
+                None,
+                "按 --manual-only 要求只出人工清单".to_string(),
+            )
+        } else {
+            match best {
+                Some(s) if filter.tier_allowed(&s.tier) => {
+                    let resolved = s.version_pin.clone().or_else(|| tool.version.clone());
+                    (
+                        Action::Install,
                         Some(s.channel.clone()),
                         s.reference.clone(),
                         s.tier.clone(),
                         s.confidence,
-                        None,
-                        format!("来源等级 {} 超出 --tier-max 限制", s.tier),
-                    ),
-                    None => (
-                        Action::Manual,
-                        None,
-                        None,
-                        "E".to_string(),
-                        0.0,
-                        None,
-                        "没有任何安装来源记录，只能人工装".to_string(),
-                    ),
+                        resolved,
+                        format!(
+                            "路径不存在；来源 {}/{}（置信度 {:.2}）",
+                            s.channel, s.tier, s.confidence
+                        ),
+                    )
                 }
-            };
+                Some(s) => (
+                    Action::Manual,
+                    Some(s.channel.clone()),
+                    s.reference.clone(),
+                    s.tier.clone(),
+                    s.confidence,
+                    None,
+                    format!("来源等级 {} 超出 --tier-max 限制", s.tier),
+                ),
+                None => (
+                    Action::Manual,
+                    None,
+                    None,
+                    "E".to_string(),
+                    0.0,
+                    None,
+                    "没有任何安装来源记录，只能人工装".to_string(),
+                ),
+            }
+        };
 
         // 离线模式：只认本地包仓，绝不联网
         let mut local_file = None;
@@ -295,7 +295,11 @@ mod tests {
         assert_eq!(plan.count(Action::Install), 0, "没有离线包就不能声称能装");
         assert_eq!(plan.count(Action::Manual), 1);
         let item = plan.manual().next().unwrap();
-        assert!(item.reason.contains("离线"), "理由要说清是离线模式: {}", item.reason);
+        assert!(
+            item.reason.contains("离线"),
+            "理由要说清是离线模式: {}",
+            item.reason
+        );
     }
 
     #[test]

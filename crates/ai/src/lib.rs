@@ -32,16 +32,16 @@ pub struct AiConfig {
 
 impl AiConfig {
     pub fn configured(&self) -> bool {
-        self.api_key.as_deref().map(|k| !k.trim().is_empty()).unwrap_or(false)
+        self.api_key
+            .as_deref()
+            .map(|k| !k.trim().is_empty())
+            .unwrap_or(false)
     }
 
     /// OpenAI 兼容端点：`<base>/chat/completions`
     /// （DeepSeek 的 base 就是 `https://api.deepseek.com`，带不带 `/v1` 都能用）
     pub fn endpoint(&self) -> String {
-        format!(
-            "{}/chat/completions",
-            self.base_url.trim_end_matches('/')
-        )
+        format!("{}/chat/completions", self.base_url.trim_end_matches('/'))
     }
 }
 
@@ -182,7 +182,8 @@ pub fn chat(
         ]
     });
 
-    let (text, tin, tout) = post_chat(&cfg.endpoint(), cfg.api_key.as_deref().unwrap_or(""), &body)?;
+    let (text, tin, tout) =
+        post_chat(&cfg.endpoint(), cfg.api_key.as_deref().unwrap_or(""), &body)?;
     store.ai_cache_put(
         key,
         task.to_string(),
@@ -262,8 +263,12 @@ fn post_chat(url: &str, key: &str, body: &serde_json::Value) -> AiResult<(String
             String::from_utf8_lossy(&out.stderr).trim()
         )));
     }
-    let parsed: ApiResponse = serde_json::from_str(&stdout)
-        .map_err(|e| Error::Parse(format!("{e}: {}", stdout.chars().take(200).collect::<String>())))?;
+    let parsed: ApiResponse = serde_json::from_str(&stdout).map_err(|e| {
+        Error::Parse(format!(
+            "{e}: {}",
+            stdout.chars().take(200).collect::<String>()
+        ))
+    })?;
     let text = parsed
         .choices
         .first()
@@ -338,7 +343,10 @@ pub fn sanitize_dsl(raw: &str) -> String {
 
     for tok in normalized.split_whitespace() {
         let t = tok.trim_matches(|c: char| {
-            matches!(c, '`' | '"' | '\'' | ',' | '.' | ';' | '(' | ')' | '，' | '。' | '、')
+            matches!(
+                c,
+                '`' | '"' | '\'' | ',' | '.' | ';' | '(' | ')' | '，' | '。' | '、'
+            )
         });
         if t.is_empty() {
             continue;
@@ -369,7 +377,10 @@ pub fn sanitize_dsl(raw: &str) -> String {
                     .chars()
                     .take_while(|c| {
                         !c.is_whitespace()
-                            && !matches!(c, '"' | '\'' | '`' | ',' | '.' | ';' | '(' | ')' | '，' | '。')
+                            && !matches!(
+                                c,
+                                '"' | '\'' | '`' | ',' | '.' | ';' | '(' | ')' | '，' | '。'
+                            )
                     })
                     .collect();
                 if !val.is_empty() {
@@ -430,7 +441,14 @@ mod tests {
         };
         let key = cache_key(&cfg.model, "describe", "sys", "same-input");
         store
-            .ai_cache_put(key, "describe".into(), cfg.model.clone(), "缓存的答案".into(), 10, 5)
+            .ai_cache_put(
+                key,
+                "describe".into(),
+                cfg.model.clone(),
+                "缓存的答案".into(),
+                10,
+                5,
+            )
             .unwrap();
 
         let rep = chat(&store, &cfg, "describe", "sys", "same-input").unwrap();
@@ -468,7 +486,10 @@ mod tests {
     #[test]
     fn redaction_masks_home_dir() {
         let out = redact(r"看 C:\Users\alice\AppData\Roaming\x.ini");
-        assert!(!out.contains(r"C:\Users\alice") || out.contains("%USER%"), "{out}");
+        assert!(
+            !out.contains(r"C:\Users\alice") || out.contains("%USER%"),
+            "{out}"
+        );
     }
 
     #[test]

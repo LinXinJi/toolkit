@@ -3,6 +3,9 @@
 可移植 · 高性能 · AI 辅助的本机工具索引工具箱。
 用 SQLite 管理本机所有工具（路径 / 版本 / 描述 / 文档），并支持换机还原。
 
+> **下载**：[Toolkit v0.1.0 便携版](https://github.com/LinXinJi/toolkit/releases)（解压即用，详见
+> [发布说明](docs/release-notes-v0.1.0.md)；部署/更新/重置步骤见 [docs/06 §2](docs/06-tutorial.md#2-安装与部署)）
+
 - 方案：[docs/01-plan.md](docs/01-plan.md)
 - 换机还原：[docs/02-restore-and-provisioning.md](docs/02-restore-and-provisioning.md)
 - 实现笔记与实测基线：[docs/03-implementation-notes.md](docs/03-implementation-notes.md)
@@ -28,6 +31,7 @@
 | M3 文档索引（README/手册/`--help` 全文检索） | ✅ 完成 |
 | M4 AI 辅助（描述补全 / NL→DSL 检索 / 文档问答） | ✅ 完成 |
 | M3b/M4b GUI 文档预览 + AI 面板 | ✅ 完成 |
+| M6 GUI 手动导入（表单 + 拖拽 + 可编辑扫描忽略规则） | ✅ 完成 |
 | M5 打磨（性能基准 / 发布产物 / 诊断包） | ✅ 完成 |
 
 ## 图形界面（Tauri 2）
@@ -72,6 +76,12 @@ powershell -ExecutionPolicy Bypass -File scripts\gui.ps1 -Release
 * **进度**：发现/扫描在后台线程跑，按阶段用事件推进度（进度条 + 实时计数 + 已用秒数），不再"点了没反应"
 * **可取消**：扫描期间可随时「取消扫描」，遍历 250ms 内退出（已写入的草稿保留）
 * **目录扫描**：界面上直接填路径扫描（不用记命令行）
+* **手动导入**：顶栏「手动导入」——把 exe / 自己写的脚本拖进窗口（或粘贴路径），
+  先识别（PE 头 + 指纹，不执行），填名称/参数/工作目录/shell，实时预览完整命令行再写入；
+  写入即 `confirmed`，同路径不会重复。设计见 [docs/04 §4.1](docs/04-guided-add-and-configs.md)
+* **扫描忽略规则**（同一面板的第二个页签）：`activate*.bat`、`site-packages`、`unins*.exe`
+  这类噪音按规则直接不进待确认队列；规则可编辑、可恢复默认，还能把已经入队的噪音一次性清成墓碑。
+  设计见 [docs/04 §11](docs/04-guided-add-and-configs.md)
 
 排查"为什么某个工具没图标"：
 
@@ -147,8 +157,21 @@ data/
 powershell -ExecutionPolicy Bypass -File scripts\build-release.ps1
 ```
 
-产出 `dist\toolkit-<版本>-win64-portable.zip`（约 5 MB，含 CLI + GUI + 文档 + 便携标记）
+产出 `dist\toolkit-<版本>-win64-portable.zip`（5.1 MB，含 CLI 5.0 MB + GUI 7.0 MB + 文档 + 便携标记）
 与 `dist\SHA256SUMS.txt`。解压即用；GUI 依赖系统 WebView2（Win10 1903+/Win11 自带）。
+
+部署 / 更新 / 重置（详细版见 [docs/06 §2](docs/06-tutorial.md#2-安装与部署)）：
+
+```powershell
+# 部署：解压即用，data\ 由首次运行创建
+powershell -Command "Expand-Archive dist\toolkit-0.1.0-win64-portable.zip D:\Toolkit -Force"
+D:\Toolkit\toolkit.exe doctor        # 期望：模式 portable（存在标记文件）；数据目录 D:\Toolkit\data
+
+# 更新：先关 GUI（否则覆盖时报"访问被拒绝"），再 -Force 覆盖；zip 不含 data\，库不会被覆盖
+Get-Process toolkit-gui -ErrorAction SilentlyContinue | Stop-Process -Force
+
+# 重置：删（或改名）data\ 即回到空库
+```
 
 实测基线（release，5 万条库）：写入 **10 795 条/秒**、检索 p95 **27 ms**、
 冷启动打开库 **11 ms**、库 **39 MB**。
@@ -156,7 +179,7 @@ powershell -ExecutionPolicy Bypass -File scripts\build-release.ps1
 ## 测试与验收
 
 ```bash
-cargo test          # 133 个单元/集成测试（其中 5 个仅 Windows 编译）
+cargo test          # 148 个单元/集成测试（147 通过；1 个已知红灯 fts_is_updated_on_rename，见 docs/03）
 ```
 
 ```powershell
@@ -169,14 +192,14 @@ powershell -ExecutionPolicy Bypass -File scripts\smoke.ps1
 ## 结构
 
 ```text
-crates/platform   便携模式判定 + 介质自适应（无第三方依赖）
+crates/platform   便携模式判定 + 介质自适应 + 用户输入路径清洗（无第三方依赖）
 crates/core       领域模型 + 中文 bigram 分词 + 检索 DSL（不依赖 tauri/sqlite）
 crates/probe      PE 头解析 + VS_VERSIONINFO 读取（只读必要字节）
 crates/store      SQLite：迁移 / 单写者 actor / 读连接池 / FTS / 仓储
-crates/discover   目录扫描器 + 增量指纹（walk → probe → store 三段流水线）
+crates/discover   目录扫描器 + 增量指纹（walk → probe → store）+ 噪音忽略规则 + docs 模块（文档发现/正文抽取/--help）
+crates/manual     手动导入：草稿→记录（预览/校验/落库，GUI 与壳共用的业务逻辑）
 crates/launch     启动器：LaunchSpec → 真实进程（含输出捕获与启动历史）
 crates/config     配置文件管理：登记/快照/diff/还原/敏感掩码/候选探测
-crates/discover   含 docs 模块：文档发现 + 正文抽取（md/txt/html）+ --help 抓取
 crates/ai         AI 辅助：OpenAI 兼容客户端(curl)、缓存、预算、脱敏、DSL 净化
 crates/install    换机还原：差异计划/适配器(winget·scoop·choco)/可续执行/清单导入导出
 src-tauri         Tauri 2 壳 + IPC（薄层：不写业务逻辑，复用 store）

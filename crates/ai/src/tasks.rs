@@ -21,7 +21,10 @@ pub struct DescribeDraft {
 /// 解析模型返回的 JSON；解析不了就降级取首行（不报错，别让一个脏输出打断批量）
 pub fn parse_describe(raw: &str) -> DescribeDraft {
     // 容错：剥掉可能的 ```json 包裹，找到第一个 { 到最后一个 }
-    let cleaned = raw.trim().trim_start_matches("```json").trim_start_matches("```");
+    let cleaned = raw
+        .trim()
+        .trim_start_matches("```json")
+        .trim_start_matches("```");
     if let (Some(a), Some(b)) = (cleaned.find('{'), cleaned.rfind('}')) {
         let slice = &cleaned[a..=b];
         if let Ok(v) = serde_json::from_str::<serde_json::Value>(slice) {
@@ -113,8 +116,21 @@ pub fn nl_to_dsl(store: &Store, cfg: &AiConfig, query: &str) -> AiResult<(String
 /// 没有模型时的退化：去掉明显的中文口语词，保留实词
 pub fn fallback_dsl(query: &str) -> String {
     const FILLER: &[&str] = &[
-        "帮我", "帮我找", "找一下", "那个", "可以", "可以用的", "能", "用来", "的", "一个", "有没有",
-        "我想要", "想找", "请", "麻烦",
+        "帮我",
+        "帮我找",
+        "找一下",
+        "那个",
+        "可以",
+        "可以用的",
+        "能",
+        "用来",
+        "的",
+        "一个",
+        "有没有",
+        "我想要",
+        "想找",
+        "请",
+        "麻烦",
     ];
     let mut s = query.to_string();
     for f in FILLER {
@@ -144,7 +160,8 @@ pub fn ask(
     let hits = store.search_docs(&q)?;
     if hits.is_empty() {
         return Ok(Answer {
-            text: "本地文档索引里没有找到相关片段。先运行 `toolkit doc discover --all --yes`。".to_string(),
+            text: "本地文档索引里没有找到相关片段。先运行 `toolkit doc discover --all --yes`。"
+                .to_string(),
             citations: Vec::new(),
             cached: false,
         });
@@ -170,7 +187,9 @@ mod tests {
 
     #[test]
     fn parse_json_variants() {
-        let d = parse_describe(r#"{"desc":"解压与归档工具","tags":["archive","7z"],"category":"文件工具"}"#);
+        let d = parse_describe(
+            r#"{"desc":"解压与归档工具","tags":["archive","7z"],"category":"文件工具"}"#,
+        );
         assert_eq!(d.desc_short, "解压与归档工具");
         assert_eq!(d.tags, vec!["archive", "7z"]);
         assert_eq!(d.category.as_deref(), Some("文件工具"));

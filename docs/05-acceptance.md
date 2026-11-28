@@ -1,4 +1,4 @@
-# 验收清单（M0 + M1 + M1.6 + M2 + M2.5 + GUI）
+# 验收清单（M0 → M6：地基 / 索引 / 受控导入 / 发现 / 还原 / 文档 / AI / GUI / 手动导入 / 发布）
 
 > 两部分：**自动冒烟**（26 项，30 秒）+ **手工验收**（需要你动手，覆盖自动脚本测不了的东西）。
 > 全程只在 `target\acceptance\` 下操作，不碰你的真实数据。
@@ -9,7 +9,8 @@
 
 ```powershell
 cd F:\toolkit
-cargo build --release      # 约 30~60 秒，产物 target\release\toolkit.exe（约 4.4 MB）
+powershell -ExecutionPolicy Bypass -File scripts\build-release.ps1   # 前端 + release + 打包 zip（增量约 2 分钟；首次全量 3~5 分钟）
+# 只想要 exe：cargo build --release → target\release\toolkit.exe（5.0 MB）+ toolkit-gui.exe（7.0 MB）
 ```
 
 ---
@@ -290,6 +291,39 @@ powershell -ExecutionPolicy Bypass -File scripts\gui.ps1 -Release
 - [ ] 「采用」后回到「详情」页签，描述已更新且来源显示 `ai`
 - [ ] 「问文档」输入问题 → 答案带引用；点引用自动跳到「文档」页签并定位到那篇
 
+### 2.15 GUI 手动导入 + 扫描忽略规则
+
+```powershell
+# 造一个“扫描永远看不见”的东西：自己写的脚本
+New-Item -ItemType Directory -Force F:\accept-manual | Out-Null
+"Write-Host hello" | Set-Content F:\accept-manual\hello.ps1
+powershell -ExecutionPolicy Bypass -File scripts\gui.ps1 -Release
+```
+
+手动导入：
+
+- [ ] 顶栏点「手动导入」→ 右侧出现「新建工具 / 扫描忽略规则」两个页签
+- [ ] 把 `hello.ps1` **拖进窗口** → 自动识别（面板自己打开，名称 `hello`、类型 script）
+- [ ] 只粘贴路径（带引号或 `%USERPROFILE%` 形式）+ 点「识别」→ 同样能识别
+- [ ] 识别时**不发散任何执行**：面板显示架构/子系统/签名/指纹，同时文件没被跑起来
+- [ ] 改启动参数/工作目录/启动方式 → 最下面「将执行」命令行即时跟着变
+- [ ] `.ps1` 默认 `powershell -NoProfile … -File <路径>`；手改成 `cmd` 后命令行同步变化
+- [ ] 拖入一个目录 → 提示“这是目录”，且「写入库」按钮禁用
+- [ ] 路径不存在（如 `D:\no\such\x.exe`）→ 有告警但仍可写入，列表里标缺失
+- [ ] 点「写入库」→ 提示已写入 `#id`；Esc 关面板后详情区就是它，来源 `manual`、状态 `confirmed`
+- [ ] 同一条再导一次（或改个名再导）→ 按钮变成「更新这条记录」，库里不新增条目
+- [ ] 把一个已在「已丢弃」里的工具手动导入 → 回到「已收录」（墓碑被扶正）
+
+忽略规则：
+
+- [ ] 切到「扫描忽略规则」页签 → 三块文本框已填默认值，下方显示 `命中 N / 待确认 M`
+- [ ] 把整个 conda 根目录填进「绝对路径前缀」→ 保存 → 命中数变大（已入队的旧噪音被算进去）
+- [ ] 点「清理命中的待确认」→ 提示剩余待确认数；去「已丢弃」能看到它们，并且**可以恢复**
+- [ ] 扫描一个 conda 目录（或在 PATH 里）→ 进度里的「清音」计数 > 0，待确认里不再出 `activate*.bat`
+- [ ] 清空三块文本框并保存 → 重扫同样目录，清音=0、`activate.bat` 重新出现（证明是规则在拦）
+- [ ] 「恢复默认」→ 又变回默认规则（只是填回文本框，还得点「保存规则」）
+- [ ] 重启 GUI → 规则还在（存 `settings.scan.ignore`，与 CLI 共用）
+
 ### 2.14 打磨交付（M5）
 
 ```powershell
@@ -306,14 +340,34 @@ powershell -ExecutionPolicy Bypass -File scripts\build-release.ps1
 - [ ] `build-release.ps1` 产出 `dist\toolkit-<版本>-win64-portable.zip` 与 `SHA256SUMS.txt`
 - [ ] 把 zip 解压到干净目录运行 `toolkit.exe doctor` → 显示 `模式 portable（存在标记文件…）`
 
+### 2.16 发布产物与部署（像用户那样装一份）
+
+```powershell
+cd F:\toolkit
+powershell -ExecutionPolicy Bypass -File scripts\build-release.ps1
+powershell -Command "Expand-Archive dist\toolkit-0.1.0-win64-portable.zip D:\Toolkit -Force"
+D:\Toolkit\toolkit.exe doctor
+```
+
+- [ ] `build-release.ps1` 三步全绿，产出 `dist\toolkit-0.1.0-win64-portable.zip`（≈5.1 MB）+ `SHA256SUMS.txt`
+- [ ] `Expand-Archive` 解压后目录里是 `toolkit.exe / toolkit-gui.exe / README.md / docs\ / toolbox.portable`，**没有** `data\`
+- [ ] `doctor` 第一行是 `数据目录 D:\Toolkit\data`，模式 `portable（存在标记文件 toolbox.portable）`
+- [ ] 首次运行后 `data\` 自动出现（`toolkit.db` 576 KB + `backup/ configs/ icons/ logs/ pkgs/`），工具数 0 / 0
+- [ ] 双击 `D:\Toolkit\toolkit-gui.exe` 能起窗口（不需要 Vite/Node，release 版前端已内嵌）
+- [ ] 再跑一次 `build-release.ps1` + `Expand-Archive -Force`：**GUI 开着时报"对路径 …\toolkit-gui.exe 的访问被拒绝"**
+- [ ] 关掉 GUI 后覆盖成功；`doctor` 的 `db_uuid` 与 `data\` 内容都不变（库没被覆盖）
+- [ ] 把 `D:\Toolkit\data` 改名后重启 → 重建空库；改回名字 → 数据回来（`data\` 就是全部状态）
+- [ ] 整个 `D:\Toolkit` 拷到 U 盘/另一台机器运行 → `doctor` 仍报 `portable`，数据跟着走
+- [ ] `copy toolkit.exe D:\Toolkit`（目录不存在时）会得到一个叫 `Toolkit` 的 5 MB 文件 —— 这是 Q14 的坑，不该被误认为"部署成功"
+
 ---
 
 ## 3. 明确不在本次验收范围
 
 | 项 | 状态 | 说明 |
 | --- | --- | --- |
-| AI 图形面板 | 未实现 | CLI 已可用；GUI 面板在 M4b |
-| 离线包仓 / U 盘零网络还原 | 未实现 | v1.1（`artifacts` 表已就绪） |
+| AI 图形面板 | ✅ 已实现 | M4b：GUI「AI」页签（生成描述 / 问文档，带引用） |
+| 离线包仓 / U 盘零网络还原 | ✅ 已实现 | M2.6：`pkg import/list` + `restore --offline` |
 | msstore / msi 自动安装 | 未实现 | D 级目前只出人工清单 |
 | GUI 图标 / 扫描进度流 | ✅ 已实现 | M1.5b（图标、`tk://progress`、界面内扫描） |
 | GUI 配置页 / 设置页 | 未实现 | M1.5c |

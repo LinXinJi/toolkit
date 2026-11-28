@@ -276,7 +276,10 @@ mod tests {
 
     #[test]
     fn classify_three_kinds() {
-        assert!(matches!(classify("Microsoft.WindowsCalculator_8wekyb3d8bbwe!App"), Kind::Uwp));
+        assert!(matches!(
+            classify("Microsoft.WindowsCalculator_8wekyb3d8bbwe!App"),
+            Kind::Uwp
+        ));
         assert!(matches!(classify("com.aionui.app"), Kind::Packaged));
         // 用一个当前进程的 exe 当"已存在路径"
         let me = std::env::current_exe().unwrap();
@@ -288,9 +291,7 @@ mod tests {
 
     #[test]
     fn detects_scoop_and_choco() {
-        let s = package_manager_of(Path::new(
-            r"C:\Users\me\scoop\apps\7zip\current\7zFM.exe",
-        ));
+        let s = package_manager_of(Path::new(r"C:\Users\me\scoop\apps\7zip\current\7zFM.exe"));
         assert_eq!(s, Some(("scoop", "7zip".to_string())));
 
         let c = package_manager_of(Path::new(r"C:\ProgramData\chocolatey\bin\git.exe"));

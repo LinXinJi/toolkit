@@ -68,7 +68,7 @@ scan / AI ──► pending ──────► confirmed
 ## 4. 添加工具向导（7 步，每步可返回/跳过/取消）
 
 命令：`toolkit add <路径>`（**向导就是默认行为**，没有 `--wizard` 开关；`--yes` 才是跳过向导）。
-GUI 里目前**没有**“添加工具”入口（只能发现/扫描/审核），向导只在 CLI。
+GUI 的对应物是顶栏「手动导入」（右侧面板，一张表单代替 7 步，见 §4.1）。
 每一步都显示「依据」和「将写入」，按 Enter 接受草稿，输入新值则覆盖。
 
 | # | 步骤 | 草稿从哪来 | 你会看到 | 可写入字段 |
@@ -93,6 +93,39 @@ GUI 里目前**没有**“添加工具”入口（只能发现/扫描/审核）�
   data/configs/:    2 个快照目录（首次快照）
 确认写入？ [y/n]
 ```
+
+### 4.1 GUI 版：顶栏「手动导入」
+
+扫描再好也总有漏网的：自己写的脚本、绿色软件、刚从压缩包解开的 exe。
+顶栏「手动导入」就是给这类东西开的一扇正门，**不靠扫描、不猜**。
+
+右键/拖拽都能进来：把文件从资源管理器**拖进窗口**即自动识别；也可以直接粘贴路径
+（支持 `%VAR%`、带引号的“复制为路径”格式）。
+
+| 面板元素 | 作用 | 来源标注 |
+| --- | --- | --- |
+| 「识别」按钮 | 只读文件头，不执行、不写库 | — |
+| 状态行 | 是否存在 / 大小 / 指纹前 12 位 | 文件系统 |
+| PE 信息 | 架构 / GUI·console / 有无签名 | PE 头 |
+| 显示名称 | 默认文件名词干，可改 | 文件名 |
+| 类型 | exe / cli / script / shortcut / msix / url / plugin | 扩展名 + PE 子系统 |
+| 版本 | 默认 PE 版本资源，可手改 | PE 资源 / 你手填（`version_src=manual`）|
+| 启动方式 | `none` 直接执行 / `cmd /c` / `powershell` | 扩展名推荐（`.bat|.cmd`→cmd，`.ps1`→powershell，`.py|.js|.vbs`→cmd 走关联）|
+| 启动参数 | 空格分隔，带空格的参数用引号 | 你手填 |
+| 工作目录 | 默认为程序所在目录 | 你手填 / 文件路径推导 |
+| 将执行 | **实时拼出的完整命令行**（与 `toolkit_launch::command_of` 同一规则） | 上面所有字段 |
+| 写入库 | 唯一写库点，写入即 `confirmed` | — |
+
+行为约定：
+
+- **预览不会执行任何东西**：`probe_import` 只读 PE 头，和扫描器用同一套代码。
+- **同路径不重复**：库里已有同 `path_key` 时按钮变成「更新这条记录」，并显示旧记录 id/名称。
+- **墓碑会被扶正**：之前被丢弃（`rejected`）或扫描进来的草稿，手动导入后显式抬成 `confirmed`
+  ——因为 `upsert` 的 UPDATE 分支按设计不碰确认状态，不补这一下就会“导入了却搜不到”。
+- **路径不存在也能登记**：状态标 `missing`，之后路径回来了照常启动。
+- **不包含配置登记**：GUI 面板没有向导第 6 步（配置候选逐个勾选），配置文件仍走 CLI
+  `toolkit add` 或 `toolkit config`。
+- **一次一个文件**：拖进多个只取第一个并提示；整目录批量请用「扫描目录」。
 
 ---
 
@@ -239,7 +272,8 @@ toolkit config candidates <tool>             # 猜出的配置候选（只读，
 | 快照存放在 `data/configs/`，保留 20 个、>8MB 直接报错 | ✅ |
 | 可信目录白名单（`trusted_roots` 表已建，逻辑待接） | ⬜ M2 |
 | GUI 版审核队列（待确认视图 + 确认/拒绝） | ✅ M1.5 |
-| GUI 版添加向导 | ⬜ 未开始 |
+| GUI 版手动导入（表单 + 拖拽 + 预览命令行，不带配置登记） | ✅ |
+| GUI 版添加向导（7 步完整版） | ⬜ 未开始 |
 | 配置管理 GUI（登记/快照/diff） | ⬜ M1.5c |
 
 CLI 示例：
@@ -249,3 +283,52 @@ toolkit review --source "scan:C:\Windows"
 toolkit config add 3 "C:\Users\me\.gitconfig" --label 全局配置
 toolkit config snapshot 1 && toolkit config diff 1
 ```
+
+---
+
+## 11. 扫描噪音忽略规则（可编辑）
+
+前面的铁律解决了“未经确认不入库”，但没解决**入队量**：一台装过 Python 的机器，
+`%PATH%` 一扇就多出几百条 `activate.bat` / `site-packages` 里的包脚本 / `unins000.exe`，
+审阅成本远大于收益。所以扫描端加一层**看得见、改得动**的规则。
+
+### 11.1 存在哪、怎么改
+
+| 项 | 值 |
+| --- | --- |
+| 存储 | `settings` 表，键 `scan.ignore`，JSON：`{dirs, names, paths}`（不新增迁移） |
+| 读 | `toolkit_discover::ignore::load(&store)`；没存过、或 JSON 坏了 → 用默认值并 warn（不让扫描失败） |
+| 写 | `toolkit_discover::ignore::save`（GUI 走 `set_ignore_rules`） |
+| 改 | GUI 顶栏「手动导入」→「扫描忽略规则」页签：三块多行文本框 + 「保存规则」/「恢复默认」 |
+| 生效 | **下一次扫描**；已入库的旧噪音用面板里「清理命中的待确认」一次性处理 |
+
+### 11.2 三类规则与匹配语义
+
+| 列表 | 匹配对象 | 命中后果 | 通配 |
+| --- | --- | --- | --- |
+| `dirs` | 目录名 | 整棵子树**不遍历**（最省 IO） | `*` `?` |
+| `names` | 文件名，同时试 `x.exe` 与 `x` | 该文件不探测、不入队 | `*` `?` |
+| `paths` | 绝对路径前缀（`C:\ProgramData\miniconda3`） | 整片不遍历 | 无（前缀） |
+
+匹配一律**大小写不敏感**，并把 `\\` 与 `/` 等价；空行/空白行不会变成“匹配一切”的通配。
+
+默认规则（可在界面上一键恢复，也可以全删掉）：
+
+```text
+dirs : winsxs, installer, $recycle.bin, system volume information,
+       node_modules, .git, site-packages, dist-packages, __pycache__,
+       pkgs, conda-meta, .venv, venv, .rbenv, .pyenv
+names: activate*, deactivate*, _conda_*, conda-unpack*,
+       unins*.exe, uninstall*.exe, vc_redist*.exe, vcredist*.exe
+paths: （空，由你自己填，比如整个 conda 根目录）
+```
+
+> 默认值只为了“少噪音”，不是硬编码白名单：扫描统计里会把命中数单独计成
+> `noise`（`seen=… ignored=… noise=… cached=…`），你能直接看出规则到底拦了多少。
+
+### 11.3 「清理命中的待确认」到底是什么操作
+
+- 只处理仍为 `pending` 的草稿，**碰不到 confirmed 里的任何东西**。
+- 命中规则 → 写成 `review_state=rejected` + `review_note='忽略规则'`。
+- 墓碑保留：随时可在「已丢弃」视图里恢复为待确认（docs/04 §2 的“打地鼠”结论仍适用）。
+- 先给数字再动手：面板显示 `命中 N / 待确认 M`，N=0 时按钮直接禁用。

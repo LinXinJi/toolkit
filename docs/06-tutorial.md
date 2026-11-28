@@ -47,8 +47,10 @@
 
 - ⚠️ 换机还原只覆盖 **A 级（包管理器）** 自动安装；D 级 msi/商店与 E 级自编译工具只出人工清单
 - ❌ 不做日常升级管理（"把已装的都升到最新"不在范围内）
-- ❌ **没有**添加向导与配置管理的图形界面（CLI 专属）；但**图形界面本身已经有了**（Tauri 2，见 §5.5）
-- ❌ 没有 AI（DeepSeek 接入在 M4，未实现；数据库表已预留）
+- ✅ **有**手动导入的图形界面（顶栏「手动导入」，拖 exe / 脚本进窗口即可）；
+  7 步向导（含配置登记）仍只在 CLI，配置管理与设置页**还没有** GUI
+- ✅ **有** AI（DeepSeek / 任意 OpenAI 兼容端点）：CLI `ai ...` + GUI「AI」页签（描述补全 / 问文档）
+- ✅ **有** GUI「扫描忽略规则」：`activate*.bat`、`site-packages` 这类噪音不进待确认队列（见 §4 工作流 B）
 - ❌ 不会做盘符漂移自动重定位（M2c，`volume_id`/`rel_path` 已入库）
 
 > 记住一条设计铁律：**扫描和 AI 都只能产出「待确认草稿」，不会直接进你的库。**
@@ -58,38 +60,124 @@
 
 ## 2. 安装与部署
 
-### 2.1 构建（需要 Rust + MSVC）
+### 2.1 构建发布产物（一条命令）
 
 ```powershell
 cd F:\toolkit
-cargo build --release
+powershell -ExecutionPolicy Bypass -File scripts\build-release.ps1
 ```
 
-产物：`target\release\toolkit.exe`，约 **4.4 MB**（4 623 360 B；SQLite 已静态编进去，无额外依赖）。
+脚本按顺序做三件事：**构建前端**（`npm --prefix ui run build`）→ **编译 release**（`cargo build --release`）→
+**打包**（`dist\toolkit-<版本>-win64-portable.zip` + `dist\SHA256SUMS.txt`）。
 
-### 2.2 便携部署（推荐）
+它开头会先 `Stop-Process toolkit-gui`——运行中的 GUI 会锁住 `target\release\toolkit-gui.exe`，
+不先杀掉就会报 `拒绝访问 (os error 5)`。
+
+实测产物（v0.1.0，release）：
+
+| 产物 | 大小 |
+| --- | --- |
+| `target\release\toolkit.exe`（CLI） | 5 057 024 B ≈ **5.0 MB**（SQLite 静态编进去，无额外依赖） |
+| `target\release\toolkit-gui.exe`（GUI） | 6 991 360 B ≈ **7.0 MB**（前端资源已内嵌，运行不需要 Vite/Node） |
+| `dist\toolkit-0.1.0-win64-portable.zip` | 5 358 453 B ≈ **5.1 MB**（两个 exe 压缩后） |
+
+> 只是开发时想跑起来，不用打包：`powershell -ExecutionPolicy Bypass -File scripts\gui.ps1`
+> （debug 版必须另开 `npm --prefix ui run dev`，脚本会替你起）。
+
+### 2.2 便携部署：解压到任意目录
+
+**给用户的就是那一个 zip**——解压即用，没有安装程序、不写注册表、不碰系统目录。
 
 ```powershell
-mkdir D:\Toolkit
-copy target\release\toolkit.exe D:\Toolkit\
+# 1) 解压（目标目录会作为"软件的安装位置"）
+powershell -Command "Expand-Archive F:\toolkit\dist\toolkit-0.1.0-win64-portable.zip D:\Toolkit -Force"
+
+# 2) 自检：确认数据目录落在哪、库是不是空的
 D:\Toolkit\toolkit.exe doctor
 ```
 
-第一次运行会在 exe 同级建出：
-
-```powershell
-D:\Toolkit\
-├─ toolkit.exe
-└─ data\
-   ├─ toolkit.db        ← 全部数据都在这一个文件里
-   ├─ configs\          ← 配置文件快照
-   ├─ backup\           ← 数据库备份
-   ├─ logs\
-   ├─ icons\            ← 图标缓存（`<uid>.bmp`，提取失败降级为类型徽标）
-   └─ pkgs\             ← 预留（离线安装包仓，M2.5）
+```text
+数据目录   D:\Toolkit\data
+模式       portable（存在标记文件 toolbox.portable）
+数据库     D:\Toolkit\data\toolkit.db
+库大小     576.0 KB（page_size=8192 journal=wal）
+schema     v3
+只读       否
+工具数     已确认 0 / 待确认 0
+告警       无
 ```
 
-**整体搬家 = 拷走整个目录**。想放 U 盘就整个拷到 U 盘，插到别的机器直接跑。
+（上面是节选；完整输出还有「介质 / 卷序列号 / db_uuid」等行。）
+
+（上面是节选；完整输出还有「介质 / 卷序列号 / db_uuid」等行。）
+
+`模式 portable（存在标记文件 toolbox.portable）` 这行是**重点**：证明数据跟着目录走（换机/U 盘靠它）。
+
+解压后的目录：
+
+```text
+D:\Toolkit\
+├─ toolkit-gui.exe      ← 平时双击这个
+├─ toolkit.exe          ← 命令行（高级功能都在这里）
+├─ README.md
+├─ docs\                ← 六份文档（本教程也在里面）
+├─ toolbox.portable     ← 空标记文件：告诉程序"数据放我旁边"
+└─ data\               ← 第一次运行自动建
+   ├─ toolkit.db        ← 全部数据都在这一个文件里
+   ├─ configs\          ← 配置文件快照
+   ├─ backup\           ← 数据库备份（`backup` 命令）
+   ├─ icons\            ← 图标缓存（32×32 BMP）
+   ├─ pkgs\             ← 离线安装包仓（`pkg import`，按 sha256 命名）
+   └─ logs\             ← 诊断包（`doctor --bundle` 默认落这里）
+```
+
+想要桌面快捷方式（脚本不替你往桌面放东西）：
+
+```powershell
+$s = (New-Object -ComObject WScript.Shell).CreateShortcut("$env:USERPROFILE\Desktop\Toolkit.lnk")
+$s.TargetPath = 'D:\Toolkit\toolkit-gui.exe'
+$s.WorkingDirectory = 'D:\Toolkit'
+$s.Save()
+```
+
+**别把 exe 当目录拷**——这是最容易踩的一脚：
+
+```powershell
+copy target\release\toolkit.exe D:\Toolkit\     # ❌ 若 D:\Toolkit 不存在，会生成一个叫 Toolkit 的 5 MB 文件
+```
+
+症状是"双击没反应 / PowerShell 里 `D:\Toolkit\toolkit.exe` 报找不到路径"。
+先 `mkdir`，或者按上面那样解压 zip。
+
+### 2.2.1 更新到新版本（`data\` 不会被动）
+
+```powershell
+# 1) 关掉 GUI（运行中的 exe 被占用，覆盖会失败，实测报"对路径 …\toolkit-gui.exe 的访问被拒绝"）
+Get-Process toolkit-gui -ErrorAction SilentlyContinue | Stop-Process -Force
+
+# 2) 重新打包
+cd F:\toolkit
+powershell -ExecutionPolicy Bypass -File scripts\build-release.ps1
+
+# 3) 覆盖 exe / 文档（-Force 只覆盖同名文件，不动 data\）
+powershell -Command "Expand-Archive F:\toolkit\dist\toolkit-0.1.0-win64-portable.zip D:\Toolkit -Force"
+```
+
+zip 里**没有** `data\`（空目录不会进 zip），所以解压不会覆盖你的库。实测记录：
+
+```text
+更新前  db_uuid  b56458ba256441fc72801832
+更新后  db_uuid  b56458ba256441fc72801832   ← 库没动
+data\    backup configs icons logs pkgs toolkit.db   ← 原样
+```
+
+### 2.2.2 重置成空库
+
+```powershell
+Get-Process toolkit-gui -ErrorAction SilentlyContinue | Stop-Process -Force
+Rename-Item D:\Toolkit\data D:\Toolkit\data-旧.bak    # 留个后悔药；确定不要了就删
+# 再启动 GUI / 跑一次 doctor，会重建一个 576 KB 的空库
+```
 
 ### 2.3 数据目录到底用哪个？
 
@@ -109,6 +197,16 @@ D:\Toolkit\
 - 想强制便携（比如放在 `C:\Program Files` 里但数据要跟 exe 走）→ 在 exe 旁放一个空的 `toolbox.portable` 文件。
 - 想临时用别处的数据（做实验/对比）→ `--data-dir D:\exp1`。
 - 完全隔离测试 → `$env:TOOLKIT_DATA_DIR='D:\exp2'`。
+
+**开发与部署的库是两份，别混看**：
+
+| 你跑的 exe | 数据目录 |
+| --- | --- |
+| `target\debug\toolkit-gui.exe`（`scripts\gui.ps1`） | `F:\toolkit\target\debug\data` |
+| `target\release\toolkit-gui.exe`（`-Release`） | `F:\toolkit\target\release\data` |
+| `D:\Toolkit\toolkit-gui.exe`（发给用户的） | `D:\Toolkit\data` |
+
+三份互不影响。"明明扫到了工具，换个入口就没了"多半是跑到了另一份库。
 
 ### 2.4 介质自适应（U 盘必看）
 
@@ -234,11 +332,30 @@ python -c "import sqlite3;print(sqlite3.connect(r'D:\Toolkit\data\toolkit.db').e
 .\toolkit.exe add "D:\Tools\flasher\flasher.exe" --yes --version 1.0.3 --desc "SPI Flash 烧录" 
 ```
 
+#### 不想命令行？用 GUI 的「手动导入」
+
+顶栏「手动导入」就是同一件事的图形版（一张表单代替 7 步，**不含配置登记**）：
+
+1. 把 `flasher.exe`（或你自己写的 `deploy.ps1`）**拖进窗口**，或粘贴路径后点「识别」；
+2. 面板里看 `是否存在 / 大小 / 架构 / GUI·console / 签名 / 指纹`，全部来自 PE 头，**不执行任何东西**；
+3. 按需改：名称、类型、版本、启动参数、工作目录、启动方式（`none` / `cmd /c` / `powershell`）；
+4. 看最下面「将执行」那一行 —— 就是真执行的那条命令行；
+5. 点「写入库」（同路径已存在时按钮变成「更新这条记录」）。
+
+写入即 `confirmed`，导完自动切到「已收录」并选中它。反悔去「已收录」里丢弃即可。
+Esc 关面板 —— 没点「写入库」就什么都没写。
+
 ---
 
 ### 工作流 B：批量纳入已装软件（扫描 → 审核 → 整理）
 
 适合：新机器、或者你想把 `C:\Program Files` 里那堆东西一次性收进来。
+
+> **先定噪音规则再扫**，能省掉一大半点头次数：GUI 顶栏「手动导入 → 扫描忽略规则」页签，
+> 默认已经拦掉 `activate*.bat` / `site-packages` / `unins*.exe` 这类东西；
+> 你装过 conda，建议再把整个 conda 根目录填进「绝对路径前缀」（如 `D:\ProgramData\miniconda3`）。
+> 保存后**下一次扫描**生效；已经入队的旧噪音点「清理命中的待确认」一次性打成墓碑（可恢复）。
+> CLI 与 GUI 共用同一份规则（存 `settings.scan.ignore`）。
 
 **第 1 步：先干跑看规模**（不写库，几秒）：
 
@@ -733,7 +850,11 @@ db_uuid    46a7e4606d344cc9ea21ac9b
 | `--env` | 按 PATH 目录处理（自动 `depth=1`） |
 
 **认哪些文件**：`.exe` `.com` `.bat` `.cmd` `.ps1`
-**跳过哪些目录**：`WinSxS`、`$RECYCLE.BIN`、`System Volume Information`、`node_modules`、`.git`、`Installer`
+**跳过哪些（噪音规则）**：存在 `settings.scan.ignore` 里，GUI「手动导入 → 扫描忽略规则」可改。
+默认分三类：目录名（`WinSxS`、`$RECYCLE.BIN`、`System Volume Information`、`node_modules`、`.git`、
+`Installer`、`site-packages`、`pkgs`、`conda-meta`、`.venv`、`venv`、`.rbenv`、`.pyenv` …）、
+文件名（`activate*`、`deactivate*`、`_conda_*`、`unins*.exe`、`vc_redist*.exe` …）、
+绝对路径前缀（默认空，建议把整个 conda 根目录填上）。规则只减少入队量，不影响已确认的工具。
 
 **会做什么**：读 PE 头 → 拿架构/子系统/版本资源/厂商/签名 → 前 64KB 算指纹 → 全部写为 `pending` 草稿。
 **不会做什么**：不执行程序、不写注册表、不读非 PE 内容。
@@ -1054,7 +1175,7 @@ copy data\backup\toolkit-1795743812144.db D:\restore-test\toolkit.db
 
 ---
 
-## 5.5 图形界面（第一版）
+## 5.5 图形界面（Tauri 2）
 
 一条命令：
 
@@ -1143,6 +1264,29 @@ toolkit ai config --key <你的 DeepSeek Key>
 输入路径很宽松：`"C:\Program Files\"`（从资源管理器复制的带引号形式）、`C:\Program Files\\`、
 `%USERPROFILE%\Tools` 都能识别。不是目录时会明确报错并提示可粘贴地址栏路径。
 
+**顶栏「手动导入」**：右侧面板替代 CLI 的 7 步向导（不含"配置登记"那一步）。
+
+- 把 exe / 自己写的脚本**拖进窗口**即自动识别；也可以粘贴路径（`%VAR%`、带引号的都能认）
+- 识别=只读 PE 头（架构 / GUI·console / 版本 / 厂商 / 签名 / 指纹），**不执行、不写库**
+- 可改：名称、类型、版本、启动参数、工作目录、启动方式（`none` / `cmd /c` / `powershell`）
+- 底部「将执行」是**实时拼出的真实命令行**（与 `toolkit_launch::command_of` 同一规则）
+- 「写入库」即 `confirmed`；同路径已存在时按钮变成「更新这条记录」；被丢弃的旧记录会被扶正
+- `Esc` 关面板 —— 没点「写入库」就什么都没写
+
+脚本相关的自动处理：`.ps1` → `powershell -NoProfile -ExecutionPolicy Bypass -File`；
+`.bat/.cmd` → `cmd /c`；`.py/.js/.vbs` → `cmd /c`（走文件关联）。想固定解释器就把启动方式改成 `none`、
+参数最前面写解释器。
+
+**同一面板的「扫描忽略规则」页签**：`activate*.bat`、`site-packages`、`unins*.exe` 这类噪音
+**不进待确认队列**。三类规则（目录名 / 文件名 / 绝对路径前缀，支持 `*` `?`），存 `settings.scan.ignore`，
+CLI 与 GUI 共用。默认值只为了少噪音，可以删空、可以「恢复默认」。
+
+| 你会看到 | 意思 |
+| --- | --- |
+| `命中 N / 待确认 M` | 现有规则会拦掉队列里的多少条 |
+| 「清理命中的待确认」 | 把它们打成 `rejected` 墓碑（保留、可恢复、重扫不再冒出来），不是物理删除 |
+| 进度里的「清音 N」 | 这一轮扫描被规则拦掉的文件数（=0 说明规则没起作用或没命中） |
+
 **进度反馈**：
 * 目录扫描：顶部有**进度条**（总文件数事先不知道，所以是不定长滚动条）+ 实时计数
   「已看 12841 个文件 · 探测 638 · 命中工具 638 · 跳缓存 0」+ 已用秒数
@@ -1175,9 +1319,9 @@ toolkit ai config --key <你的 DeepSeek Key>
 **滚动条**：WebView2 是 Chromium，默认滚动条在深色界面里又亮又粗，已用 `::-webkit-scrollbar`
 收窄到 10px、做成半透明（悬停时变亮）。
 
-第一版覆盖：搜索、按类型/待确认/星标筛选、详情、审核（确认/拒绝）、启动、一键发现。
-已包含：真实图标、分阶段进度条、界面内目录扫描。
-**还没做**：配置页与设置页（在 M1.5c）。
+覆盖：搜索、按类型/待确认/星标筛选、详情、审核（确认/拒绝）、启动、一键发现、
+界面内目录扫描、文档预览、AI（描述补全 / 问文档）、**手动导入**、**扫描忽略规则**。
+**还没做**：配置页与设置页（M1.5c）、把"配置登记"搬进手动导入面板。
 
 ---
 
@@ -1263,8 +1407,8 @@ FTS5 是**词级**匹配，这带来两个必须分别处理的缺口：
 | `data\configs\<uid>\<config_id>\` | 配置快照 | ⚠️ 删了就没法还原历史 |
 | `data\backup\` | `backup` 命令产物 | ✅ 可删旧的 |
 | `data\icons\` | 图标缓存（32×32 BMP，从 exe 提取） | ✅ 可删，会重新生成 |
-| `data\pkgs\` | 预留（M2.5 离线安装包） | ✅ |
-| `data\logs\` | 预留 | ✅ |
+| `data\pkgs\` | 离线安装包仓（`pkg import` 按 sha256 存，换机不联网） | ✅ 删了就要重新导包 |
+| `data\logs\` | 诊断包（`doctor --bundle` 默认写 `diagnostics-<时间>.json`） | ✅ |
 
 ### 7.2 数据库里有什么（schema v3）
 
@@ -1293,8 +1437,10 @@ python -c "import sqlite3;d=sqlite3.connect(r'D:\Toolkit\data\toolkit.db');print
 字段含义速查：
 
 - `review_state`：`pending` / `confirmed` / `rejected`
-- `source`：`scan:<路径>` / `wizard` / `manual`
-- `version_src`：`pe`（读自文件）/ `manual`（你填的）/ `ai`（M4）
+- `source`：`scan:<路径>`（目录或 PATH 扫描）/ `registry`（卸载表）/ `start_menu`（.lnk）/ `start_apps`（UWP）/
+  `wizard`（CLI 向导）/ `manual`（GUI 手动导入）
+- `review_note`：为什么变这个状态（例如 `忽略规则` / `手动导入`）
+- `version_src`：`pe`（读自文件）/ `manual`（你填的）/ `registry` / `ai`
 - `head_hash`：前 64KB 的 blake3 前 128 位，用于识别"同一程序装了多份"
 - `use_score`：排序权重，由启动历史算出来
 
@@ -1336,7 +1482,18 @@ python -c "import sqlite3;d=sqlite3.connect(r'D:\Toolkit\data\toolkit.db');d.exe
 
 然后 `review` 就能看到它了。
 
-### 8.4 换机 / 迁移
+### 8.3.1 GUI 里撤销"拒绝"
+
+不用改库：左栏切到「已丢弃」→ 选中那条 → 详情页「恢复为待确认」。
+同理，按「扫描忽略规则」清成墓碑的记录也在这里捞回来。
+
+### 8.4 更新到新版本 / 重置成空库
+
+- 更新：关掉 GUI → `scripts\build-release.ps1` → `Expand-Archive ... D:\Toolkit -Force`。
+  合并了 `data\` 不会被覆盖这一点，完整步骤与实测结论见 **§2.2.1**。
+- 重置：把 `D:\Toolkit\data` 改名或删掉，重启即回到空库（**§2.2.2**）。
+
+### 8.5 换机 / 迁移
 
 ```powershell
 # 老机：整个目录拷走即可（便携模式）
@@ -1434,6 +1591,22 @@ rollup 的 win32 原生模块加载失败而报 `MODULE_NOT_FOUND`。
 （内含 `core:event:default`）并重新构建。改了 `capabilities/` 之后一定要重建，
 光重启窗口无效。（这个坑已修，现在状态栏会直接告诉你 ✓/✗。）
 
+**Q14：我把 exe 拷到 `D:\Toolkit`，结果 D 盘多出一个 5 MB 的"Toolkit"文件？**
+`copy toolkit.exe D:\Toolkit` 在 `D:\Toolkit` **不是目录**时，会把文件命名成 `Toolkit`（无扩展名）。
+症状：双击没反应；`D:\Toolkit\toolkit.exe` 报"找不到路径"。
+修法：删掉那个文件，`mkdir D:\Toolkit`，或者直接解压 zip 到该目录（见 §2.2）。
+
+**Q15：更新版本会不会把我的库覆盖掉？**
+不会。zip 里没有 `data\` 目录（空目录不会被打进 zip），`Expand-Archive -Force` 只覆盖同名文件。
+两个实测结论：
+
+- **GUI 开着时覆盖会失败**：`对路径 D:\Toolkit\toolkit-gui.exe 的访问被拒绝` → 先 `Stop-Process toolkit-gui`。
+- 关掉后覆盖成功，`db_uuid` 与 `data\` 内容都不变（详见 §2.2.1）。
+
+**Q16：`doctor` 说"已确认 0 / 待确认 0"，但我刚才明明扫过？**
+你跑的是**另一个入口**：debug / release / 部署版各有自己的 `data\`（见 §2.3 的表）。
+用 `doctor` 的第一行「数据目录」对一下就知道是哪一份库。
+
 ---
 
 ## 10. 已知限制
@@ -1441,17 +1614,17 @@ rollup 的 win32 原生模块加载失败而报 `MODULE_NOT_FOUND`。
 | 限制 | 影响 | 计划 |
 | --- | --- | --- |
 | GUI 缺配置页 / 设置页 | 管配置、改 AI 设置只能走 CLI | M1.5c |
-| 无 AI | 描述/分类/配置候选全靠规则 | M4（DeepSeek，只产"建议草稿"） |
+| GUI 手动导入不含"配置登记" | 想顺手登记配置文件请用 CLI `add` 向导（第 6 步） | 后续把第 6 步搬进面板 |
 | 换机还原只覆盖 A 级 | D 级（msi/商店）与 E 级只能人工 | 后续接 msstore/msi 适配器 |
 | 不做日常升级管理 | 无法"一键全部都升到最新" | 刻意不做，避免动你已稳定运行的版本 |
-| 离线包仓未实现 | 还原需要联网下载 | v1.1（`artifacts` 表已就绪） |
+| 忽略规则只拦"扫描" | 手动导入不受规则限制（故意的：你亲手选的文件） | 保持 |
+| 无 WebView2 则 GUI 不可用 | 便携环境可能缺（Win11 自带，Win10 多数已由 Edge 装上） | bootstrapper / 离线版产物尚未做 |
 | UWP 应用无法换机还原 | 只有 AUMID，没有可复现安装路径 | 计划里显式标为"跳过"而非"缺" |
 | `.lnk` 目标解析率约 59%（153/259） | 其余降级为"启动 .lnk 本身"（能启动、无法读版本） | 需要 COM 才能 100%，暂不引入 |
 | 盘符漂移不会自动重定位 | 换盘符后路径需重扫 | M2c（volume_id + rel_path 已入库） |
 | 提权启动未实现 | 需要 UAC 的工具有自己的清单 | 保持"永不自动提权" |
 | 图标仅 Windows 提取 | 其它平台退化为类型徽标 | 跨平台时补 |
 | WindowsApps 读不到 | 部分 UWP 应用扫不到 | 系统权限所限，M2 用 AppX API 单独处理 |
-| 无 WebView2 则 GUI 不可用 | 便携环境可能缺（Win11 自带，Win10 多数已由 Edge 装上） | 计划里的 bootstrapper / 离线版产物尚未做 |
 | 中文单字搜索较宽 | 召回多但排序仍可用 | 后续可加拼音首字母索引 |
 
 ---

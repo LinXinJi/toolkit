@@ -4147,6 +4147,7 @@ dependencies = [
  "toolkit-core",
  "toolkit-discover",
  "toolkit-launch",
+ "toolkit-manual",
  "toolkit-platform",
  "toolkit-store",
 ]
@@ -4175,6 +4176,21 @@ dependencies = [
  "toolkit-platform",
  "toolkit-store",
  "tracing",
+]
+
+[[package]]
+name = "toolkit-manual"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+ "tempfile",
+ "thiserror 2.0.21",
+ "toolkit-core",
+ "toolkit-launch",
+ "toolkit-platform",
+ "toolkit-probe",
+ "toolkit-store",
 ]
 
 [[package]]

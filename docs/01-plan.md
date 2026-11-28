@@ -390,9 +390,10 @@ trait AiProvider {
 
 ## 8. 目录结构
 > 下面是**当初的规划**；实际落地的目录以 README「结构」一节为准。差异如下：
-> `crates/ai/`、`crates/ipc/` **不存在**（IPC 直接写在 `src-tauri/src/main.rs`，AI 尚未开工，
-> 表结构 `ai_cache`/`ai_usage` 已预留）；`fixtures/` 不存在；`scripts/` 里只有 `gui.ps1`、`smoke.ps1`
->（没有 bench_scan/bench_search，基准数据靠 `demo` 子命令）；`ui/` 用的是**手写 CSS，不是 Tailwind**。
+> `crates/ipc/` **不存在**（IPC 直接写在 `src-tauri/src/main.rs`）；`crates/ai/` **已实现**（M4）；
+> 新增 `crates/manual/`（GUI 手动导入，M6）；`crates/platform/src/paths.rs` 放用户输入路径清洗；
+> `fixtures/` 不存在；`scripts/` 里是 `gui.ps1`、`smoke.ps1`、`build-release.ps1`
+>（没有 bench_scan/bench_search，基准数据靠 `bench`/`demo` 子命令）；`ui/` 用的是**手写 CSS，不是 Tailwind**。
 
 ```text
 F:/toolkit/
@@ -406,13 +407,14 @@ F:/toolkit/
 │  ├─ install/     来源识别 + winget/scoop/choco 适配器 + 还原计划与执行（docs/02）
 │  ├─ config/      配置文件登记/快照/diff/还原
 │  ├─ platform/    便携判定 + 介质自适应 + 图标提取
-│  ├─ ai/          （未实现）Provider、提示模板、缓存、脱敏
-│  └─ ipc/         （未实现）Tauri commands / events（现内联在 src-tauri）
+│  ├─ ai/          Provider、提示模板、缓存、预算、脱敏（M4 已实现）
+│  ├─ manual/      手动导入：草稿→记录（预览/校验/落库，M6）
+│  └─ ipc/         （未落地）Tauri commands / events（现内联在 src-tauri）
 ├─ src-tauri/      main.rs、tauri.conf.json、capabilities、icons
 ├─ ui/             React + TS + Vite（手写 CSS，无 Tailwind）
 ├─ cli/            toolkit-cli（复用 core，list/search/scan/launch）
 ├─ docs/
-├─ scripts/        gui.ps1、smoke.ps1（规划里的 bench_scan / bench_search 未做）
+├─ scripts/        gui.ps1、smoke.ps1、build-release.ps1（bench_scan / bench_search 未做）
 └─ fixtures/       （未实现）
 ```
 

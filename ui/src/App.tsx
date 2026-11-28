@@ -1,8 +1,10 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import { listen } from "@tauri-apps/api/event";
+import { getCurrentWebview } from "@tauri-apps/api/webview";
 import DocTab from "./DocTab";
 import AiTab from "./AiTab";
+import ImportPanel from "./ImportPanel";
 import {
   api,
   humanBytes,
@@ -134,6 +136,10 @@ export default function App() {
   const [reloadKey, setReloadKey] = useState(0);
   /** 事件通道是否可用：null=未知 true=正常 false=被拒（缺 capabilities 会 false） */
   const [eventsReady, setEventsReady] = useState<boolean | null>(null);
+  /** 右侧是否处于「手动导入」面板（盖住详情区，不抢左栏） */
+  const [importOpen, setImportOpen] = useState(false);
+  /** 从窗口外拖进来的文件路径，交给 ImportPanel 消费 */
+  const [droppedPath, setDroppedPath] = useState<string | null>(null);
 
   const searchRef = useRef<HTMLInputElement>(null);
   const listRef = useRef<HTMLDivElement>(null);
@@ -196,6 +202,32 @@ export default function App() {
     const id = window.setInterval(() => setClock(Date.now()), 500);
     return () => window.clearInterval(id);
   }, [running]);
+
+  // 文件拖拽：Tauri 的 webview 会拦掉 HTML5 drop，必须走它的原生事件
+  useEffect(() => {
+    let unlisten: (() => void) | undefined;
+    let cancelled = false;
+    void getCurrentWebview()
+      .onDragDropEvent((ev) => {
+        if (ev.payload.type !== "drop") return;
+        const paths = ev.payload.paths ?? [];
+        if (!paths.length) return;
+        setImportOpen(true);
+        setDroppedPath(paths[0]);
+        if (paths.length > 1) setNotice(`一次只导一个，已取第一个：${paths[0]}`);
+      })
+      .then((f) => {
+        if (cancelled) f();
+        else unlisten = f;
+      })
+      .catch(() => {
+        // 拖拽不可用不影响其它入口（粘贴路径仍可用）
+      });
+    return () => {
+      cancelled = true;
+      unlisten?.();
+    };
+  }, []);
 
   // 兜底：如果后台线程异常、事件没回来，别让按钮永远变灰
   useEffect(() => {
@@ -355,6 +387,12 @@ export default function App() {
         searchRef.current?.select();
         return;
       }
+      if (e.key === "Escape" && importOpen) {
+        // 面板里可能正在填一半，Esc 只关门不落库（没点"写入库"就什么都没写）
+        e.preventDefault();
+        setImportOpen(false);
+        return;
+      }
       if (document.activeElement instanceof HTMLInputElement) {
         if (e.key === "ArrowDown") {
           e.preventDefault();
@@ -384,7 +422,7 @@ export default function App() {
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [move, doLaunch, detail]);
+  }, [move, doLaunch, detail, importOpen]);
 
   const virtualizer = useVirtualizer({
     count: hits.length,
@@ -425,6 +463,13 @@ export default function App() {
           }}
         >
           审核队列
+        </button>
+        <button
+          onClick={() => setImportOpen((v) => !v)}
+          className={importOpen ? "primary" : undefined}
+          title="手动导入 exe / 脚本（拖文件进窗口也行）"
+        >
+          手动导入
         </button>
         <button onClick={() => void startDiscover("all")} disabled={running}>
           发现已装软件
@@ -648,7 +693,27 @@ export default function App() {
         </div>
 
         <div className="detail">
-          {!detail ? (
+          {importOpen ? (
+            <ImportPanel
+              droppedPath={droppedPath}
+              onDropConsumed={() => setDroppedPath(null)}
+              onClose={() => setImportOpen(false)}
+              notify={setNotice}
+              onDataChanged={() => {
+                setReloadKey((k) => k + 1);
+                void refreshEnv();
+              }}
+              onImported={(t) => {
+                // 导入即 confirmed：把视图切回去并选中它，否则"导完看不见"
+                setView("confirmed");
+                setKindFilter(null);
+                setQuery("");
+                setReloadKey((k) => k + 1);
+                setSelected(t.id);
+                void refreshEnv();
+              }}
+            />
+          ) : !detail ? (
             <div className="empty">选择左侧条目查看详情</div>
           ) : (
             <>

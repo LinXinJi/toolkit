@@ -85,7 +85,9 @@ pub fn store_file(
         std::fs::copy(src, &dest)?;
     }
 
-    let bytes = std::fs::metadata(&dest).map(|m| m.len() as i64).unwrap_or(0);
+    let bytes = std::fs::metadata(&dest)
+        .map(|m| m.len() as i64)
+        .unwrap_or(0);
     let row = ArtifactRow {
         id: 0,
         sha256: sha.clone(),
@@ -105,12 +107,7 @@ pub fn store_file(
 }
 
 /// 用系统 curl 下载到临时文件，再登记进包仓。
-pub fn fetch(
-    store: &Store,
-    data_root: &Path,
-    tool_id: i64,
-    url: &str,
-) -> Result<StoredArtifact> {
+pub fn fetch(store: &Store, data_root: &Path, tool_id: i64, url: &str) -> Result<StoredArtifact> {
     if !url.starts_with("http://") && !url.starts_with("https://") {
         return Err(toolkit_store::Error::Msg(format!(
             "不是 http(s) 链接：{url}"
@@ -122,7 +119,11 @@ pub fn fetch(
     let ext_guess = url
         .split('?')
         .next()
-        .and_then(|u| Path::new(u).extension().map(|e| e.to_string_lossy().to_lowercase()))
+        .and_then(|u| {
+            Path::new(u)
+                .extension()
+                .map(|e| e.to_string_lossy().to_lowercase())
+        })
         .unwrap_or_else(|| "exe".to_string());
     let tmp_file = tmp.with_extension(ext_guess);
 
@@ -142,8 +143,8 @@ pub fn fetch(
         Ok(o) => o,
         Err(e) => {
             return Err(toolkit_store::Error::Msg(format!(
-                "调用 curl 失败（{e}）。Windows 10 1803+ 自带 curl，若缺失请手动下载后用 `pkg import`"
-            )))
+            "调用 curl 失败（{e}）。Windows 10 1803+ 自带 curl，若缺失请手动下载后用 `pkg import`"
+        )))
         }
     };
     if !out.status.success() {
@@ -154,7 +155,14 @@ pub fn fetch(
         )));
     }
 
-    let stored = store_file(store, data_root, &tmp_file, Some(tool_id), Some(url), "download");
+    let stored = store_file(
+        store,
+        data_root,
+        &tmp_file,
+        Some(tool_id),
+        Some(url),
+        "download",
+    );
     let _ = std::fs::remove_file(&tmp_file);
     stored
 }
@@ -212,7 +220,12 @@ pub struct PruneReport {
     pub freed_bytes: i64,
 }
 
-pub fn prune(store: &Store, data_root: &Path, mode: PruneMode, dry_run: bool) -> Result<PruneReport> {
+pub fn prune(
+    store: &Store,
+    data_root: &Path,
+    mode: PruneMode,
+    dry_run: bool,
+) -> Result<PruneReport> {
     let rows = store.list_artifacts(100_000)?;
     let dir = pkg_dir(data_root);
     let mut rep = PruneReport::default();
@@ -228,7 +241,9 @@ pub fn prune(store: &Store, data_root: &Path, mode: PruneMode, dry_run: bool) ->
         }
         rep.removed += 1;
         if path.is_file() {
-            rep.freed_bytes += std::fs::metadata(&path).map(|m| m.len() as i64).unwrap_or(0);
+            rep.freed_bytes += std::fs::metadata(&path)
+                .map(|m| m.len() as i64)
+                .unwrap_or(0);
         }
         if dry_run {
             continue;
@@ -268,7 +283,10 @@ mod tests {
 
         let a = store_file(&store, tmp.path(), &art, None, None, "manual").unwrap();
         assert_eq!(a.row.kind.as_deref(), Some("msi"));
-        assert_eq!(a.path.file_name().unwrap().to_string_lossy(), format!("{}.msi", a.row.sha256));
+        assert_eq!(
+            a.path.file_name().unwrap().to_string_lossy(),
+            format!("{}.msi", a.row.sha256)
+        );
         assert!(a.path.is_file());
 
         // 同一内容再登记：不应该产生第二条记录
@@ -342,11 +360,15 @@ mod tests {
         std::fs::write(&art, b"y").unwrap();
         let stored = store_file(&store, tmp.path(), &art, Some(tool_id), None, "manual").unwrap();
 
-        assert!(find_for_tool(&store, tmp.path(), tool_id).unwrap().is_some());
+        assert!(find_for_tool(&store, tmp.path(), tool_id)
+            .unwrap()
+            .is_some());
 
         std::fs::remove_file(&stored.path).unwrap();
         assert!(
-            find_for_tool(&store, tmp.path(), tool_id).unwrap().is_none(),
+            find_for_tool(&store, tmp.path(), tool_id)
+                .unwrap()
+                .is_none(),
             "文件没了就不该返回命中"
         );
     }

@@ -150,6 +150,59 @@ export interface AskReply {
   cached: boolean;
 }
 
+// ── 手动导入（GUI 版「受控导入」，设计见 docs/04）──
+
+/** 后端探到的草稿：都是「值从哪来」可追溯的，用户可改 */
+export interface ImportPreview {
+  path: string;
+  exists: boolean;
+  is_dir: boolean;
+  name: string;
+  kind: Kind;
+  version: string | null;
+  arch: string | null;
+  subsystem: string | null;
+  vendor: string | null;
+  desc_short: string | null;
+  size_bytes: number | null;
+  head_hash: string | null;
+  signed: boolean;
+  shell: string;
+  cwd: string | null;
+  command_line: string;
+  existing_id: number | null;
+  existing_name: string | null;
+  warnings: string[];
+}
+
+export interface ImportDraft {
+  path: string;
+  name: string;
+  kind: string;
+  args: string[];
+  cwd: string | null;
+  shell: string;
+  elevate: boolean;
+  desc_short: string | null;
+  desc_long: string | null;
+  version: string | null;
+}
+
+/** 扫描噪音忽略规则（存 settings.scan.ignore，可编辑） */
+export interface IgnoreRules {
+  dirs: string[];
+  names: string[];
+  paths: string[];
+}
+
+export interface IgnorePayload {
+  rules: IgnoreRules;
+  defaults: IgnoreRules;
+  /** 待确认里被现有规则命中的条数 */
+  matched: number;
+  pending: number;
+}
+
 export const api = {
   envInfo: () => invoke<EnvInfo>("env_info"),
   search: (q: string, limit = 200, offset = 0) =>
@@ -192,6 +245,14 @@ export const api = {
     invoke<void>("ai_apply_description", { toolId, desc }),
   aiAsk: (question: string, topK: number) =>
     invoke<AskReply>("ai_ask", { question, topK }),
+
+  // ── 手动导入 / 噪音规则 ──
+  probeImport: (path: string) => invoke<ImportPreview>("probe_import", { path }),
+  importTool: (draft: ImportDraft) => invoke<ToolSummary>("import_tool", { draft }),
+  ignoreRules: () => invoke<IgnorePayload>("ignore_rules"),
+  setIgnoreRules: (dirs: string[], names: string[], paths: string[]) =>
+    invoke<IgnorePayload>("set_ignore_rules", { dirs, names, paths }),
+  purgePendingNoise: () => invoke<IgnorePayload>("purge_pending_noise"),
 
   /** 取图标（BMP 字节）；空数组表示没有图标 */
   iconFor: (id: number) => invoke<ArrayBuffer | Uint8Array>("icon_for", { id }),

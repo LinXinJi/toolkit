@@ -1,0 +1,18 @@
+[package]
+name = "toolkit-manual"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+toolkit-core = { path = "../core" }
+toolkit-platform = { path = "../platform" }
+toolkit-probe = { path = "../probe" }
+toolkit-store = { path = "../store" }
+toolkit-launch = { path = "../launch" }
+serde = { version = "1.0.229", features = ["derive"] }
+thiserror = "2.0.21"
+
+[dev-dependencies]
+tempfile = "3"
+serde_json = "1.0.154"

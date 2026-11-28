@@ -39,7 +39,9 @@ pub fn bundle(store: &Store, data: &DataDir, out: Option<PathBuf>) -> Result<Pat
         })
         .collect();
 
-    let integrity = store.quick_check().unwrap_or_else(|e| format!("检查失败: {e}"));
+    let integrity = store
+        .quick_check()
+        .unwrap_or_else(|e| format!("检查失败: {e}"));
 
     let payload = serde_json::json!({
         "schema": "toolkit.diagnostics/v1",
@@ -79,10 +81,8 @@ pub fn bundle(store: &Store, data: &DataDir, out: Option<PathBuf>) -> Result<Pat
     });
 
     let path = out.unwrap_or_else(|| {
-        data.logs_dir().join(format!(
-            "diagnostics-{}.json",
-            toolkit_platform::now_ms()
-        ))
+        data.logs_dir()
+            .join(format!("diagnostics-{}.json", toolkit_platform::now_ms()))
     });
     if let Some(parent) = path.parent() {
         std::fs::create_dir_all(parent).context("创建诊断包目录失败")?;

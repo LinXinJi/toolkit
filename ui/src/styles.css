@@ -637,3 +637,119 @@ button.cite {
 button.cite:hover {
   text-decoration: underline;
 }
+
+/* ── 手动导入 / 忽略规则面板 ── */
+.import {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+.import-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.import-head .tabs {
+  flex: 1;
+}
+.import-body {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.import .field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.import .field > label {
+  color: var(--fg-dim);
+  font-size: 11px;
+}
+.import .field input,
+.import .field select,
+.import .field textarea {
+  font: inherit;
+  font-size: 12px;
+  color: inherit;
+  background: var(--bg-alt);
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  padding: 5px 8px;
+  outline: none;
+  width: 100%;
+  box-sizing: border-box;
+}
+.import .field input:focus,
+.import .field select:focus,
+.import .field textarea:focus {
+  border-color: var(--accent);
+}
+.import .field textarea {
+  resize: vertical;
+  line-height: 1.5;
+}
+.import .field label.checkbox {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--fg);
+  font-size: 12px;
+  margin-top: 18px;
+}
+.import .field label.checkbox input {
+  width: auto;
+}
+.import .row-inline {
+  display: flex;
+  gap: 6px;
+}
+.import .row-inline input {
+  flex: 1;
+}
+.import .grid2 {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+}
+.import .grid2 .span2 {
+  grid-column: span 2;
+}
+.import .warns {
+  margin: 4px 0 0;
+  padding: 8px 8px 8px 22px;
+  border-left: 2px solid var(--warn);
+  background: #171a1f;
+  color: var(--warn);
+  font-size: 11px;
+  line-height: 1.6;
+  border-radius: 0 4px 4px 0;
+}
+.import .cmd-block .lbl {
+  color: var(--fg-dim);
+  font-size: 11px;
+}
+.import .purge {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  justify-content: space-between;
+  border-top: 1px solid var(--line);
+  padding-top: 10px;
+  font-size: 12px;
+}
+.import-done {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  border-left: 2px solid var(--ok);
+  background: #16201a;
+  color: var(--ok);
+  font-size: 12px;
+  padding: 6px 8px;
+  border-radius: 0 4px 4px 0;
+}
+.import-done b {
+  color: var(--fg);
+}

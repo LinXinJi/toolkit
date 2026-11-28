@@ -6,6 +6,7 @@
 
 pub mod icon;
 pub mod media;
+pub mod paths;
 pub mod portable;
 pub mod registry;
 

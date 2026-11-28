@@ -101,7 +101,11 @@ pub fn candidates(tool: &Tool) -> Vec<DocCandidate> {
             let ext = ext_of(&p);
             match ext.as_str() {
                 "md" | "markdown" | "rst" => {
-                    let kind = if name.starts_with("readme") { "readme" } else { "manual" };
+                    let kind = if name.starts_with("readme") {
+                        "readme"
+                    } else {
+                        "manual"
+                    };
                     push(p, kind);
                 }
                 "txt" | "log" => {
@@ -157,8 +161,23 @@ pub fn extract_text(path: &Path) -> Option<String> {
     // 但真实的一定是二进制，按扩展名判定比"看有没有 NUL"更可靠
     if matches!(
         ext.as_str(),
-        "pdf" | "chm" | "zip" | "7z" | "rar" | "exe" | "dll" | "msi" | "ico"
-            | "png" | "jpg" | "jpeg" | "gif" | "woff" | "woff2" | "ttf" | "otf"
+        "pdf"
+            | "chm"
+            | "zip"
+            | "7z"
+            | "rar"
+            | "exe"
+            | "dll"
+            | "msi"
+            | "ico"
+            | "png"
+            | "jpg"
+            | "jpeg"
+            | "gif"
+            | "woff"
+            | "woff2"
+            | "ttf"
+            | "otf"
     ) {
         return None;
     }
@@ -195,7 +214,10 @@ fn strip_html(s: &str) -> String {
     while i < bytes.len() {
         // 跳过 <script>...</script> / <style>...</style>
         if lower[i..].starts_with("<script") || lower[i..].starts_with("<style") {
-            let tag_end = lower[i..].find('>').map(|x| i + x + 1).unwrap_or(bytes.len());
+            let tag_end = lower[i..]
+                .find('>')
+                .map(|x| i + x + 1)
+                .unwrap_or(bytes.len());
             let close = if lower[i..].starts_with("<script") {
                 "</script"
             } else {
@@ -208,7 +230,10 @@ fn strip_html(s: &str) -> String {
             continue;
         }
         if bytes[i] == b'<' {
-            let end = lower[i..].find('>').map(|x| i + x + 1).unwrap_or(bytes.len());
+            let end = lower[i..]
+                .find('>')
+                .map(|x| i + x + 1)
+                .unwrap_or(bytes.len());
             // 块级标签转成换行，避免文字黏在一起
             let tag = &lower[i..end.min(lower.len())];
             if tag.starts_with("<br")
@@ -310,8 +335,8 @@ pub fn index_help_text(store: &Store, data_root: &Path, tool: &Tool) -> Result<O
         return Ok(None);
     }
     // 先试 --help，拿不到再试 -h
-    let out = run_with_timeout(exe, &["--help"], 3000)
-        .or_else(|| run_with_timeout(exe, &["-h"], 3000));
+    let out =
+        run_with_timeout(exe, &["--help"], 3000).or_else(|| run_with_timeout(exe, &["-h"], 3000));
     let Some(out) = out else {
         return Ok(None);
     };
@@ -405,7 +430,9 @@ mod tests {
 
         let t = tool_at(&dir.join("app.exe"));
         let c = candidates(&t);
-        assert!(c.iter().any(|x| x.title == "README.md" && x.kind == "readme"));
+        assert!(c
+            .iter()
+            .any(|x| x.title == "README.md" && x.kind == "readme"));
         assert!(c.iter().any(|x| x.title == "guide.txt"));
         assert!(c.iter().any(|x| x.title == "manual.pdf" && x.kind == "pdf"));
         assert!(!c.iter().any(|x| x.title == "unrelated.dll"));

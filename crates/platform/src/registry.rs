@@ -238,7 +238,8 @@ mod imp {
     fn expand_env(s: &str) -> String {
         let w = wide(s);
         let mut buf = vec![0u16; 4096];
-        let n = unsafe { ExpandEnvironmentStringsW(w.as_ptr(), buf.as_mut_ptr(), buf.len() as u32) };
+        let n =
+            unsafe { ExpandEnvironmentStringsW(w.as_ptr(), buf.as_mut_ptr(), buf.len() as u32) };
         if n == 0 || n as usize > buf.len() {
             return s.to_string();
         }
@@ -246,7 +247,6 @@ mod imp {
             .to_string_lossy()
             .to_string()
     }
-
 }
 
 #[cfg(windows)]

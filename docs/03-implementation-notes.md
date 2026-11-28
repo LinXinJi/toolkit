@@ -39,7 +39,7 @@
 | 检索 `git`（50k 库，命中 3125） | 9.1 ms | 同上 |
 | 检索 `kind:exe 串口`（50k 库） | 23.7 ms | 同上 |
 | 库体积 5 万条 | 51.8 MB（≈1 KB/条） | 1 万条 < 50 MB ✅ |
-| CLI 单文件（含 SQLite） | 3.2 MB（M0 时期）→ 现在 4.4 MB（4 623 360 B，功能变多了） | — |
+| CLI 单文件（含 SQLite） | 3.2 MB（M0 时期）→ 现在 5.0 MB（5 057 024 B，功能变多了） | — |
 
 结论：检索延迟与库体积已达标；M1 加"只读表 + 预生成摘要列"后可再降一档。
 
@@ -699,10 +699,12 @@ GUI 全部复用同一套 store/ai API，没有第二份业务逻辑：
 ### 发布包实测
 | 项 | 结果 |
 |---|---|
-| 产物 | `dist/toolkit-0.1.0-win64-portable.zip`（**5.1 MB**） |
-| 内容 | toolkit.exe / toolkit-gui.exe / docs×6 / README / `toolbox.portable` |
-| 校验和 | 写入 `dist/SHA256SUMS.txt` |
-| 解压验证 | 解压到干净目录运行 → `模式 portable（存在标记文件 toolbox.portable）`，`data/` 落在 exe 同级 |
+| 产物 | `dist/toolkit-0.1.0-win64-portable.zip`（5 358 453 B ≈ **5.1 MB**） |
+| 内容 | `toolkit.exe` 5.0 MB / `toolkit-gui.exe` 7.0 MB / `docs`×6 / `README.md` / `toolbox.portable` |
+| 校验和 | 写入 `dist/SHA256SUMS.txt`（本轮 `97f0d36e…3cf21f`） |
+| 解压验证 | 用 `Expand-Archive` 解压到 `D:\Toolkit` → `doctor` 报 `模式 portable（存在标记文件 toolbox.portable）`、`数据目录 D:\Toolkit\data`、`已确认 0 / 待确认 0` |
+| 前端内嵌 | GUI 的 `ui/dist` 在编译期嵌入；`touch ui/dist/index.html` 后再 `cargo build --release` 能强制重嵌（否则 cargo 认为没变、不重链） |
+| 覆盖更新 | 实测：GUI 开着时 `Expand-Archive -Force` 报 `对路径 D:\Toolkit\toolkit-gui.exe 的访问被拒绝`；关掉后覆盖成功，`db_uuid` 仍是 `b56458ba…`、`data/` 原样 —— 所以 zip 里真的不含 `data/`（空目录也不会进 zip） |
 
 ### 诊断包脱敏验证
 用真 key `sk-SUPER-SECRET-12345` 灌进设置后生成诊断包，检查原始文本：
@@ -714,3 +716,47 @@ GUI 全部复用同一套 store/ai API，没有第二份业务逻辑：
 * 安装版（NSIS/WiX）—— 需要 Tauri bundler 与签名证书，发布到公网时再补
 * 代码签名 —— 未签名 exe 会被 SmartScreen 提示
 * GUI 冷启动的整体计时（需要人工点一次或用 WebView2 的 devtools 计时）
+
+---
+
+## 手动导入（GUI）与扫描噪音治理
+
+### 为什么现在做
+扫描器的取舍一直是"宁可多扫、让人审"。真实反馈是反过来的：`%PATH%` 里有 conda，
+一扇就多出几百条 `activate.bat`、`site-packages` 里的包脚本、`unins000.exe`，
+审阅成本远超收益——**降噪比多扫重要**。同时"我自己写的脚本"永远不会被目录扫描看见
+（`is_tool_file` 只认 exe/com/bat/cmd/ps1，且自己写的脚本常放在 PATH 之外）。
+
+### 三处改动
+| 位置 | 内容 |
+|---|---|
+| `crates/discover/src/ignore.rs`（新） | `IgnoreRules{dirs,names,paths}` + 通配符匹配 + `load/save`（`settings.scan.ignore`） |
+| `crates/discover/src/lib.rs` | `ScanOptions.skip_dirs` → `ScanOptions.ignore`；`ScanStats` 增 `noise`；遍历与文件两层拦截 |
+| `crates/manual`（新 crate） | `Draft/Preview/shell_for/build_tool/import`：手动导入的业务逻辑（壳里只剩 IPC 翻译） |
+| `crates/platform/src/paths.rs`（新） | `expand_env` / `clean_input_path`：原先在 `src-tauri/main.rs` 里的一份，CLI 也需要 |
+| GUI | 顶栏「手动导入」抽屉：新建工具 / 扫描忽略规则两页签；拖拽走 `getCurrentWebview().onDragDropEvent` |
+
+### 几个踩点
+* **`upsert_tool` 的 UPDATE 分支不写 `review_state`/`source`**。手动导入撞上已存在的
+  墓碑或扫描草稿时，不补一次 `set_review(Confirmed)` 就会"导入了却搜不到"。
+  这条是 `crates/manual` 里 `import_resurrects_rejected_tombstone` 测试钉住的。
+* **HTML5 drop 不可用**：Tauri 的 webview 会拦掉 `ondrop`，必须用原生的
+  `onDragDropEvent`（payload `{type:'drop', paths}`）。它失败时只是拖拽不可用，粘贴路径仍在。
+* **`.py/.vbs/.js` 不能直接 `CreateProcess`**：默认给 `cmd /c` 走文件关联，
+  想固定解释器就 `shell=none` 并在参数最前面写解释器。预览里的命令行与
+  `toolkit_launch::command_of` 是同一套拼装规则，不是"示意图"。
+* **规则是数据不是代码**：默认值只是表单初始值，用户能删空、能恢复；
+  空行/空白行在 `normalized()` 里被丢弃，否则空模式会退化成"匹配一切"。
+
+### 验证
+```powershell
+cargo test -p toolkit-discover -p toolkit-manual -p toolkit-platform
+cargo clippy --workspace --all-targets   # 无告警
+cd ui; npm run build                     # tsc -b + vite 通过
+```
+新增测试：`ignore::*`（通配/默认规则/路径前缀/空行）、`tests::ignore_rules_keep_noise_out_of_queue`
+（复现 conda 目录：`activate.bat`/`deactivate.bat`/`unins000.exe` 计数、清空规则后噪音回归）、
+`manual::*`（预览不写库、导入即 confirmed、同路径幂等、墓碑扶正、脚本 shell、目录拒绝、缺失路径）。
+
+> 已知遗留（与本次无关）：`crates/store/tests/m0.rs::fts_is_updated_on_rename` 在 master 上就红，
+> 原因写在本文档"搜索质量修正"一节——LIKE 补查会命中 `path` 里的旧名，等拍板改断言或收窄 LIKE。

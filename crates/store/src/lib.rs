@@ -601,7 +601,13 @@ impl Store {
 pub use repo::RestoreItemRow;
 
 impl Store {
-    pub fn begin_restore_run(&self, mode: &str, total: i64, host: String, os: String) -> Result<i64> {
+    pub fn begin_restore_run(
+        &self,
+        mode: &str,
+        total: i64,
+        host: String,
+        os: String,
+    ) -> Result<i64> {
         let m = mode.to_string();
         let ts = toolkit_platform::now_ms();
         self.write_wait(move |conn| repo::insert_restore_run(conn, &m, total, &host, &os, ts))
@@ -624,14 +630,7 @@ impl Store {
     ) -> Result<()> {
         self.write_wait(move |conn| {
             repo::update_restore_item(
-                conn,
-                run_id,
-                tool_id,
-                &status,
-                exit_code,
-                &log,
-                started,
-                finished,
+                conn, run_id, tool_id, &status, exit_code, &log, started, finished,
             )
         })
     }
@@ -796,16 +795,14 @@ impl Store {
     pub fn ai_stats(&self) -> Result<(i64, i64, i64, i64)> {
         let conn = self.readers.get()?;
         let calls: i64 = conn.query_row("SELECT count(*) FROM ai_usage", [], |r| r.get(0))?;
-        let tin: i64 = conn.query_row(
-            "SELECT ifnull(sum(tokens_in),0) FROM ai_usage",
-            [],
-            |r| r.get(0),
-        )?;
-        let tout: i64 = conn.query_row(
-            "SELECT ifnull(sum(tokens_out),0) FROM ai_usage",
-            [],
-            |r| r.get(0),
-        )?;
+        let tin: i64 =
+            conn.query_row("SELECT ifnull(sum(tokens_in),0) FROM ai_usage", [], |r| {
+                r.get(0)
+            })?;
+        let tout: i64 =
+            conn.query_row("SELECT ifnull(sum(tokens_out),0) FROM ai_usage", [], |r| {
+                r.get(0)
+            })?;
         let cached: i64 = conn.query_row("SELECT count(*) FROM ai_cache", [], |r| r.get(0))?;
         Ok((calls, tin, tout, cached))
     }
