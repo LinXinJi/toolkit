@@ -131,7 +131,10 @@ export interface AiState {
 }
 
 export interface DescribeReply {
+  /** 一句话（写入 desc_short） */
   desc: string;
+  /** 完整说明（写入 desc_long），模型没给则为 null */
+  desc_long: string | null;
   tags: string[];
   category: string | null;
   degraded: boolean;
@@ -309,8 +312,8 @@ export const api = {
   // ── AI（M4b）──
   aiState: () => invoke<AiState>("ai_state"),
   aiDescribe: (toolId: number) => invoke<DescribeReply>("ai_describe", { toolId }),
-  aiApplyDescription: (toolId: number, desc: string) =>
-    invoke<void>("ai_apply_description", { toolId, desc }),
+  aiApplyDescription: (toolId: number, desc: string, descLong: string | null, tags: string[]) =>
+    invoke<void>("ai_apply_description", { toolId, desc, descLong, tags }),
   aiAsk: (question: string, topK: number) =>
     invoke<AskReply>("ai_ask", { question, topK }),
 

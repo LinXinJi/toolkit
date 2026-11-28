@@ -1130,7 +1130,10 @@ fn ai_state(app: State<App>) -> R<AiState> {
 
 #[derive(Serialize)]
 struct DescribeReply {
+    /// 一句话（写入 desc_short）
     desc: String,
+    /// 完整说明（写入 desc_long），模型没给则为 null
+    desc_long: Option<String>,
     tags: Vec<String>,
     category: Option<String>,
     degraded: bool,
@@ -1155,6 +1158,7 @@ fn ai_describe(app: State<App>, tool_id: i64) -> R<DescribeReply> {
     let draft = ai::tasks::describe(&app.store, &cfg, &tool, excerpt.as_deref()).map_err(err)?;
     Ok(DescribeReply {
         desc: draft.desc_short,
+        desc_long: draft.desc_long,
         tags: draft.tags,
         category: draft.category,
         degraded: draft.degraded,
@@ -1162,15 +1166,42 @@ fn ai_describe(app: State<App>, tool_id: i64) -> R<DescribeReply> {
 }
 
 /// 采纳 AI 描述（用户点了"采用"才会走到这里）
+///
+/// 短描述与长描述一起写；标签存 `extra.ai_tags`（与 CLI `ai describe --yes` 一致）。
 #[tauri::command]
-fn ai_apply_description(app: State<App>, tool_id: i64, desc: String) -> R<()> {
+fn ai_apply_description(
+    app: State<App>,
+    tool_id: i64,
+    desc: String,
+    desc_long: Option<String>,
+    tags: Vec<String>,
+) -> R<()> {
     let mut tool = app
         .store
         .get(tool_id)
         .map_err(err)?
         .ok_or_else(|| format!("工具 #{tool_id} 不存在"))?;
-    tool.desc_short = Some(desc);
+    tool.desc_short = Some(desc.trim().to_string());
+    if let Some(long) = desc_long.map(|s| s.trim().to_string()).filter(|s| !s.is_empty()) {
+        tool.desc_long = Some(long);
+    }
     tool.desc_src = Some("ai".to_string());
+    let tags: Vec<String> = tags
+        .into_iter()
+        .map(|t| t.trim().to_string())
+        .filter(|t| !t.is_empty())
+        .collect();
+    if !tags.is_empty() {
+        let mut map = match tool.extra.take() {
+            Some(serde_json::Value::Object(m)) => m,
+            _ => serde_json::Map::new(),
+        };
+        map.insert(
+            "ai_tags".into(),
+            serde_json::Value::Array(tags.into_iter().map(serde_json::Value::String).collect()),
+        );
+        tool.extra = Some(serde_json::Value::Object(map));
+    }
     app.store.upsert_one(tool).map_err(err)?;
     Ok(())
 }

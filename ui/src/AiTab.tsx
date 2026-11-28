@@ -22,6 +22,9 @@ export default function AiTab({
 }) {
   const [st, setSt] = useState<AiState | null>(null);
   const [draft, setDraft] = useState<DescribeReply | null>(null);
+  /** 草稿的两段文本：允许采纳前手改（AI 只是建议） */
+  const [editShort, setEditShort] = useState("");
+  const [editLong, setEditLong] = useState("");
   const [question, setQuestion] = useState("");
   const [answer, setAnswer] = useState<AskReply | null>(null);
   const [busy, setBusy] = useState("");
@@ -38,7 +41,10 @@ export default function AiTab({
     setBusy("desc");
     setNotice("");
     try {
-      setDraft(await api.aiDescribe(toolId));
+      const d = await api.aiDescribe(toolId);
+      setDraft(d);
+      setEditShort(d.desc);
+      setEditLong(d.desc_long ?? "");
     } catch (e) {
       setNotice(`生成失败：${String(e)}`);
     } finally {
@@ -50,8 +56,17 @@ export default function AiTab({
     if (!draft) return;
     setBusy("apply");
     try {
-      await api.aiApplyDescription(toolId, draft.desc);
-      setNotice("已写入描述（desc_src=ai），不满意可以再生成或手改");
+      await api.aiApplyDescription(
+        toolId,
+        editShort.trim(),
+        editLong.trim() || null,
+        draft.tags,
+      );
+      setNotice(
+        editLong.trim()
+          ? "已写入一句话描述 + 详细描述（desc_src=ai）"
+          : "已写入描述（desc_src=ai），不满意可以再生成或手改",
+      );
       setDraft(null);
       onApplied();
     } catch (e) {
@@ -108,19 +123,54 @@ export default function AiTab({
         </div>
         {draft && (
           <div className="draft">
-            <div className="dtext">
-              {draft.desc}
-              {draft.degraded && <span className="muted">（模型输出非 JSON，已降级）</span>}
-            </div>
-            <div className="muted">
-              标签：{draft.tags.length ? draft.tags.join(", ") : "-"} · 分类：
-              {draft.category ?? "-"}
+            {draft.degraded && (
+              <div className="tabnotice warn">
+                模型输出不是 JSON，已降级成首行文本。可以重试一次，或直接手改。
+              </div>
+            )}
+            <label className="draftfield">
+              <span>
+                一句话描述 <b>{editShort.trim().length}</b> 字
+              </span>
+              <textarea
+                rows={2}
+                value={editShort}
+                onChange={(e) => setEditShort(e.target.value)}
+                placeholder="40~80 字，说清用途和典型场景"
+              />
+            </label>
+            <label className="draftfield">
+              <span>
+                详细描述 <b>{editLong.trim().length}</b> 字
+              </span>
+              <textarea
+                rows={4}
+                value={editLong}
+                onChange={(e) => setEditLong(e.target.value)}
+                placeholder="2~4 句，写功能点、常见用法、注意事项（可留空）"
+              />
+            </label>
+            <div className="draftmeta">
+              {draft.tags.map((t) => (
+                <span key={t} className="cfgtag">
+                  {t}
+                </span>
+              ))}
+              {draft.category && <span className="cfgtag">{draft.category}</span>}
+              {!draft.tags.length && !draft.category && <span className="muted">无标签/分类</span>}
             </div>
             <div className="actions">
-              <button className="primary" onClick={() => void applyDesc()} disabled={busy === "apply"}>
-                采用
+              <button
+                className="primary"
+                onClick={() => void applyDesc()}
+                disabled={busy === "apply" || !editShort.trim()}
+              >
+                {busy === "apply" ? "写入中…" : "采用"}
               </button>
               <button onClick={() => setDraft(null)}>丢弃</button>
+              <span className="hint" style={{ marginTop: 0 }}>
+                两段都会写入（空着就不写）；改动只在你点「采用」后生效
+              </span>
             </div>
           </div>
         )}

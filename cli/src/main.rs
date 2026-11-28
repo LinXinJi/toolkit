@@ -1663,10 +1663,11 @@ fn ai_describe(
             ""
         };
         println!(
-            "{}  →  {}{}\n   标签：{}   分类：{}",
+            "{}  →  {}{}\n   详述：{}\n   标签：{}   分类：{}",
             truncate(&t.name, 28),
             draft.desc_short,
             flag,
+            draft.desc_long.as_deref().unwrap_or("-"),
             if draft.tags.is_empty() {
                 "-".to_string()
             } else {
@@ -1677,6 +1678,9 @@ fn ai_describe(
         if yes {
             let mut updated = t.clone();
             updated.desc_short = Some(draft.desc_short.clone());
+            if let Some(long) = draft.desc_long.clone() {
+                updated.desc_long = Some(long);
+            }
             updated.desc_src = Some("ai".to_string());
             if !draft.tags.is_empty() {
                 let mut map = match updated.extra.take() {

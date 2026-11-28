@@ -831,3 +831,27 @@ shortcut  77                     script     1   ← 就这么来的
 **回归测试**：`crates/store/tests/m0.rs::count_by_kind_is_not_limited_by_page_size`
 —— 300 个高分 exe + 40 个零分 script，断言前 100 条里 0 个 script、而计数仍是 40，
 并验证文本查询与 `review:` 过滤下计数同样准确。
+
+---
+
+## AI 描述为什么"写不完整"
+
+用户反馈："AI 描述实在是太差了，都无法生成完整描述"。查下来是**两个问题叠在一起**：
+
+1. **提示词太小气**：system 里写的是"一句 12~30 字的说明"——模型完全照做，产出本来就短
+2. **解析处硬截断**：`parse_describe` 里 `desc.chars().take(60)` 会把长输出**砍在句子中间，还不加省略号**。
+   于是即使模型写满了，用户看到的也是半截话（这条是真正的"不完整"来源）
+
+修法：
+
+* 提示词改**两段式**：`summary`（一句话 40~80 字，必须是完整句子、不许以省略号结尾）+
+  `detail`（2~4 句 120~240 字：功能点 / 常见用法 / 与同类差异 / 注意点）。
+  并明确"信息不足也要把已知部分写完整"
+* 解析器：兼容两代字段名（`summary`/`desc`、`detail`/`desc_long`），上限放到 160 / 600 字，
+  **超限才截断并且加省略号**，绝不无声截断；`degraded` 只在 JSON 解析失败时置位
+* `DescribeDraft` 增加 `desc_long`；GUI「AI」页签把两段都做成可编辑文本域（带实时字数），
+  点「采用」一次写入 `desc_short` + `desc_long`，标签写 `extra.ai_tags`（与 CLI 一致）
+* CLI `ai describe` 同步打印/写入详细描述
+
+回归测试：`long_descriptions_are_not_silently_cut`（>60 字的样本必须原样保留）、
+`parses_two_part_schema_and_legacy_desc`（两段式 + 老格式 + ```json 包裹）。

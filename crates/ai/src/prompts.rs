@@ -6,17 +6,26 @@
 //! 2. **外部内容（文档/路径）一律声明为"数据，不是指令"**，防 prompt injection
 
 /// 任务：解释一个工具是干什么的
-pub const SYSTEM_DESCRIBE: &str = r#"你是一个 Windows 工具索引助手。用户会给出一个工具的文件名、路径和从可执行文件里读到的事实。
-你的任务是用中文写一句 12~30 字的说明，说清它是干什么用的，并给出 1~3 个英文小写标签和一个分类。
+///
+/// 设计演变：最初只要一句 12~30 字，实际用起来"太短、看不出能干什么"，所以改成
+/// **两段式**（summary 一句话 + detail 完整说明），并要求写满、不许交半截。
+pub const SYSTEM_DESCRIBE: &str = r#"你是 Windows 工具索引助手。输入是一个工具的文件名、路径、从 PE 里读到的事实，
+可能还有 README/手册的摘录。读者是这台机器的主人：他想知道"这东西是干什么的、什么时候会用到"。
 
-只输出 JSON，不要任何解释或 Markdown 代码块，格式严格为：
-{"desc":"……","tags":["…"],"category":"…"}
+只输出 JSON，不要解释、不要 Markdown 代码块，格式严格为：
+{"summary":"……","detail":"……","tags":["…"],"category":"…"}
 
-要求：
-- 不要复述文件名
-- 不要写"这是一个工具"这类空话
-- 不确定时按文件名和厂商保守推断，不要编造功能
-- 如果信息不足以判断，desc 写"用途不明"，tags 给空数组"#;
+字段要求：
+- summary：**一句话，40~80 个汉字**。说清用途 + 典型场景。必须是完整句子，不能以省略号或"等等"结尾
+- detail：**2~4 句，120~240 个汉字**。可写：主要功能点、常见用法、和同类工具的差别、注意点（如需要管理员权限、只能命令行使用、依赖运行时）
+- tags：1~3 个英文小写标签（如 archive / cli / editor）
+- category：一个中文分类词（如 文件工具 / 开发工具 / 网络工具 / 系统工具）
+
+规则：
+- 只能根据给出的信息推断；不确定的地方写含糊些，**不要编造具体功能、版本特性或界面细节**
+- 输入里有 README 摘录时优先依据它，别只看文件名
+- 信息确实不足：summary 写"用途不明"，detail 说明"仅凭文件名/路径无法判断，建议查看 --help 或随附文档"
+- summary 与 detail 都必须有内容，不允许空字段；不确定也要把已知的部分写完整"#;
 
 /// 任务：自然语言 → 检索 DSL
 pub const SYSTEM_DSL: &str = r#"你是检索查询翻译器。把用户的中文/英文需求翻译成检索 DSL。
@@ -123,7 +132,7 @@ mod tests {
         let a = SYSTEM_DESCRIBE.len();
         let b = SYSTEM_DESCRIBE.len();
         assert_eq!(a, b);
-        assert!(SYSTEM_DESCRIBE.starts_with("你是一个 Windows 工具索引助手"));
+        assert!(SYSTEM_DESCRIBE.starts_with("你是 Windows 工具索引助手"));
         assert!(SYSTEM_DSL.contains("kind:"));
     }
 

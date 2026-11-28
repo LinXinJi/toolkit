@@ -11,7 +11,10 @@ use crate::{chat, redact, sanitize_dsl, AiConfig, AiResult};
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
 pub struct DescribeDraft {
+    /// 一句话（写入 `desc_short`）
     pub desc_short: String,
+    /// 完整说明（写入 `desc_long`），模型没给就是 None
+    pub desc_long: Option<String>,
     pub tags: Vec<String>,
     pub category: Option<String>,
     /// 是否来自解析失败的降级（只取了首行）
@@ -28,12 +31,16 @@ pub fn parse_describe(raw: &str) -> DescribeDraft {
     if let (Some(a), Some(b)) = (cleaned.find('{'), cleaned.rfind('}')) {
         let slice = &cleaned[a..=b];
         if let Ok(v) = serde_json::from_str::<serde_json::Value>(slice) {
-            let desc = v
-                .get("desc")
-                .and_then(|d| d.as_str())
-                .unwrap_or("")
-                .trim()
-                .to_string();
+            // 兼容两代字段名：新 prompt 用 summary/detail，老缓存/模型可能仍给 desc
+            let pick = |keys: &[&str]| -> String {
+                keys.iter()
+                    .find_map(|k| v.get(*k).and_then(|d| d.as_str()))
+                    .unwrap_or("")
+                    .trim()
+                    .to_string()
+            };
+            let desc = pick(&["summary", "desc"]);
+            let detail = pick(&["detail", "desc_long", "description"]);
             let tags = v
                 .get("tags")
                 .and_then(|t| t.as_array())
@@ -52,8 +59,25 @@ pub fn parse_describe(raw: &str) -> DescribeDraft {
                 .map(|s| s.trim().to_string())
                 .filter(|s| !s.is_empty());
             if !desc.is_empty() {
+                // 原来这里 `take(60)` 会把长句**硬砍在中间**（还没有省略号），
+                // 用户看到的就是"描述不完整"。改成：短句上限 160，超了才截并加省略号；
+                // 详细说明上限 600，也带省略号，绝不无声截断。
+                let cap = |s: &str, max: usize| -> String {
+                    if s.chars().count() <= max {
+                        s.to_string()
+                    } else {
+                        let mut out: String = s.chars().take(max).collect();
+                        out.push('…');
+                        out
+                    }
+                };
                 return DescribeDraft {
-                    desc_short: desc.chars().take(60).collect(),
+                    desc_short: cap(&desc, 160),
+                    desc_long: if detail.is_empty() {
+                        None
+                    } else {
+                        Some(cap(&detail, 600))
+                    },
                     tags,
                     category,
                     degraded: false,
@@ -68,7 +92,8 @@ pub fn parse_describe(raw: &str) -> DescribeDraft {
         .find(|l| !l.is_empty())
         .unwrap_or("用途不明");
     DescribeDraft {
-        desc_short: first.chars().take(60).collect(),
+        desc_short: first.chars().take(160).collect(),
+        desc_long: None,
         tags: Vec::new(),
         category: None,
         degraded: true,
@@ -203,6 +228,40 @@ mod tests {
         let d3 = parse_describe("这是一个用来解压文件的工具\n第二行");
         assert!(d3.degraded);
         assert_eq!(d3.desc_short, "这是一个用来解压文件的工具");
+    }
+
+    #[test]
+    fn long_descriptions_are_not_silently_cut() {
+        // 回归：以前 desc 被 `take(60)` 硬砍在中间，用户看到的是半截句子
+        let long = concat!(
+            "批量把散落各处的压缩包解压到指定目录，并按压缩包名字建好子文件夹，",
+            "支持 7z/zip/rar 等常见格式，常用于整理下载目录里的零散归档文件。"
+        );
+        assert!(long.chars().count() > 60, "样本必须比旧的 60 字上限长");
+        let d = parse_describe(&format!(r#"{{"summary":"{long}","detail":"{long}{long}"}}"#));
+        assert!(!d.degraded);
+        assert_eq!(d.desc_short, long, "短描述不该被截断");
+        let detail = d.desc_long.expect("应解析出详细描述");
+        assert!(detail.chars().count() >= long.chars().count(), "详细描述要完整保留");
+    }
+
+    #[test]
+    fn parses_two_part_schema_and_legacy_desc() {
+        let d = parse_describe(
+            r#"```json
+{"summary":"解读本机安装的串口设备并做协议收发调试","detail":"支持自定义波特率与校验位，可保存常用指令集。命令行形态，适合脚本化批量测试。","tags":["serial","cli"],"category":"硬件工具"}
+```"#,
+        );
+        assert!(!d.degraded);
+        assert_eq!(d.desc_short, "解读本机安装的串口设备并做协议收发调试");
+        assert!(d.desc_long.unwrap().contains("波特率"));
+        assert_eq!(d.tags.len(), 2);
+        assert_eq!(d.category.as_deref(), Some("硬件工具"));
+
+        // 老格式（只有 desc）仍然能解析，desc_long 为空
+        let legacy = parse_describe(r#"{"desc":"解压工具","tags":[]}"#);
+        assert_eq!(legacy.desc_short, "解压工具");
+        assert!(legacy.desc_long.is_none());
     }
 
     #[test]

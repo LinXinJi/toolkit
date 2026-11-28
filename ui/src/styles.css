@@ -146,6 +146,13 @@ button.primary:hover:not(:disabled) {
   outline: 2px solid rgba(110, 168, 254, 0.6);
   outline-offset: 1px;
 }
+/* 表单控件自己有"边框 + 3px 光晕"的聚焦样式，再加 outline 就成了两层高亮，
+   看起来像两个框套在一起。这里统一让控件只保留一层。 */
+input:focus-visible,
+select:focus-visible,
+textarea:focus-visible {
+  outline: none;
+}
 
 input,
 select,
@@ -240,10 +247,12 @@ textarea::placeholder {
   height: 100%;
 }
 .search-wrap .search:hover,
-.search-wrap .search:focus {
+.search-wrap .search:focus,
+.search-wrap .search:focus-visible {
   background: none;
   border: none;
   box-shadow: none;
+  outline: none;
 }
 .kbd {
   flex: none;
@@ -1670,6 +1679,32 @@ button.cite:hover:not(:disabled) {
   min-width: 0;
 }
 
+
+/* AI 草稿的两段输入（可改后再采纳） */
+.draftfield {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+.draftfield > span {
+  font-size: var(--fs-xs);
+  color: var(--fg-dim);
+}
+.draftfield > span b {
+  color: var(--accent-2);
+  font-variant-numeric: tabular-nums;
+}
+.draftfield textarea {
+  width: 100%;
+  resize: vertical;
+  line-height: 1.7;
+  font-size: var(--fs-sm);
+}
+.draftmeta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
 /* 尊重系统「减少动效」 */
 @media (prefers-reduced-motion: reduce) {
   *,
