@@ -59,11 +59,19 @@ try {
     $sums = Join-Path $root 'dist\SHA256SUMS.txt'
     "$hash  $name.zip" | Set-Content -Path $sums -Encoding ascii
 
+    # 仓库内分发副本：GitHub 的附件上传走 uploads.github.com，在只能经加速器上网的
+    # 机器上会 502，所以同时把产物放进 packages/，用 raw 链接直接下载（见 packages/README.md）
+    $pkgDir = Join-Path $root 'packages'
+    New-Item -ItemType Directory -Force -Path $pkgDir | Out-Null
+    Copy-Item $zip $pkgDir -Force
+    Copy-Item $sums $pkgDir -Force
+
     $sizeMb = [math]::Round((Get-Item $zip).Length / 1MB, 1)
     Write-Host ''
     Write-Host "✔ 产物：$zip（$sizeMb MB）" -ForegroundColor Green
     Write-Host "  SHA256：$hash"
     Write-Host "  内容：toolkit.exe + toolkit-gui.exe + README.md + docs/ + toolbox.portable"
+    Write-Host "  已同步到包仓目录：packages\$name.zip（供仓库内 raw 下载分发）"
     Write-Host ''
     Write-Host '提示：GUI 依赖系统 WebView2（Win10 1903+ / Win11 自带；缺失需装 Bootstrapper）。' -ForegroundColor DarkGray
 }

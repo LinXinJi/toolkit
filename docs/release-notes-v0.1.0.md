@@ -9,9 +9,16 @@
 
 ## 下载与安装
 
-1. 下载本页资产里的 `toolkit-0.1.0-win64-portable.zip`
-2. 解压到任意目录（例如 `D:\Toolkit`）
-3. 双击 `toolkit-gui.exe` 打开图形界面
+产物随仓库分发（原因见文末「关于分发方式」），两个等价入口：
+
+```text
+https://github.com/LinXinJi/toolkit/raw/v0.1.0/packages/toolkit-0.1.0-win64-portable.zip
+```
+
+或者 `git clone` 后直接取 `packages\toolkit-0.1.0-win64-portable.zip`。
+
+1. 下载并解压到任意目录（例如 `D:\Toolkit`）
+2. 双击 `toolkit-gui.exe` 打开图形界面
 
 > ⚠️ 别把 exe 单独拷到不存在的目录：`copy toolkit.exe D:\Toolkit` 在 `D:\Toolkit` 不是目录时
 > 会生成一个叫 `Toolkit` 的 5 MB 文件（然后"双击没反应"）。用解压，或先 `mkdir`。
@@ -59,11 +66,11 @@ Win10 多数已随 Edge 安装；缺失时装一次 Microsoft Edge WebView2 Runt
 
 ## 校验
 
-本页同时提供 `SHA256SUMS.txt`：
+`packages\SHA256SUMS.txt` 里有对应哈希：
 
 ```powershell
 Get-FileHash .\toolkit-0.1.0-win64-portable.zip -Algorithm SHA256
-# 与 SHA256SUMS.txt 里的值比对
+# 与 packages\SHA256SUMS.txt 第一列比对（发布后请以该文件为准）
 ```
 
 ## 已知问题
@@ -86,3 +93,10 @@ Get-FileHash .\toolkit-0.1.0-win64-portable.zip -Algorithm SHA256
 | `toolbox.portable` | 空标记文件：数据放 exe 同级 `data\` |
 
 细节都在 `docs\06-tutorial.md`（安装、工作流、命令参考、FAQ）。
+
+## 关于分发方式
+
+GitHub Release 的**附件**上传走 `uploads.github.com`，而本次发布环境只能通过本机加速器
+访问 GitHub（`github.com` / `api.github.com` 可代理，`uploads.github.com` 返回 502，
+直连真实 IP 被墙）。所以同一份 zip 同时提交进了仓库 `packages\`，用 raw 直链分发——
+下载体验没有区别，而且每个 tag 都自带可运行的产物。详见 [packages/README.md](../packages/README.md)。

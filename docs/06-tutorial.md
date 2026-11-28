@@ -79,7 +79,11 @@ powershell -ExecutionPolicy Bypass -File scripts\build-release.ps1
 | --- | --- |
 | `target\release\toolkit.exe`（CLI） | 5 057 024 B ≈ **5.0 MB**（SQLite 静态编进去，无额外依赖） |
 | `target\release\toolkit-gui.exe`（GUI） | 6 991 360 B ≈ **7.0 MB**（前端资源已内嵌，运行不需要 Vite/Node） |
-| `dist\toolkit-0.1.0-win64-portable.zip` | 5 358 453 B ≈ **5.1 MB**（两个 exe 压缩后） |
+| `dist\toolkit-0.1.0-win64-portable.zip` | ≈ **5.1 MB**（两个 exe 压缩后；每次构建略有差异） |
+
+脚本还会把 zip 与 `SHA256SUMS.txt` **复制一份到 `packages\`**：那是仓库内分发副本，
+用 raw 链接就能下载（GitHub Release 的附件通道 `uploads.github.com` 在某些受限网络里上不去，
+见 [packages/README.md](../packages/README.md)）。
 
 > 只是开发时想跑起来，不用打包：`powershell -ExecutionPolicy Bypass -File scripts\gui.ps1`
 > （debug 版必须另开 `npm --prefix ui run dev`，脚本会替你起）。
