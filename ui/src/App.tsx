@@ -659,11 +659,11 @@ export default function App() {
             {kindCounts.map(({ k, n }) => (
               <div
                 key={k}
-                className={`facet kind ${kindFilter === k ? "active" : ""}`}
+                className={`facet kind k-${k} ${kindFilter === k ? "active" : ""}`}
                 onClick={() => setKindFilter(kindFilter === k ? null : k)}
                 title={`只显示「${KIND_LABEL[k]}」，再点一次取消`}
               >
-                <span className={`facet-dot k-${k}`} />
+                <span className="facet-dot" />
                 <span className="facet-label">{KIND_LABEL[k]}</span>
                 <span className="n">{n}</span>
               </div>

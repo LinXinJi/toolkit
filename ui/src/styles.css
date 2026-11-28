@@ -417,47 +417,98 @@ textarea::placeholder {
   color: var(--accent-2);
 }
 
-/* 按类型：另一个维度，用「彩色圆点 + 填充底」表示，不用左缘，免得和视图混淆 */
+/* 按类型：另一个维度。不用左缘（那是视图的语法），改成
+   「类型色标签 + 同色圆点 + 同色淡底」——颜色本身就是类型信息，
+   字号比视图小半档（12.5 vs 13.5），一眼能分出"这是筛选条件，不是导航目标"。 */
+.facet.kind {
+  --kc: #94a3b8; /* 圆点 */
+  --kc-text: #a9b6c6; /* 标签文字 */
+  --kc-bg: rgba(148, 163, 184, 0.12); /* 选中底色 */
+  height: 28px;
+  gap: 8px;
+}
+.facet.kind .facet-label {
+  color: var(--kc-text);
+  font-size: var(--fs-sm);
+  font-weight: 500;
+  letter-spacing: 0.01em;
+}
+.facet.kind:hover .facet-label {
+  color: var(--fg);
+}
 .facet.kind .facet-dot {
   flex: none;
-  width: 7px;
-  height: 7px;
-  margin: 0 4.5px;
+  width: 8px;
+  height: 8px;
+  margin: 0 4px;
   border-radius: 50%;
-  background: var(--fg-muted);
+  background: var(--kc);
   box-shadow: 0 0 0 3px transparent;
   transition: box-shadow 140ms ease;
 }
-.facet.kind.active {
-  font-weight: 600;
+.facet.kind .n {
+  background: transparent;
+  color: var(--kc-text);
+  opacity: 0.85;
+}
+.facet.kind:hover .n {
   background: rgba(255, 255, 255, 0.06);
-  box-shadow: none;
+  opacity: 1;
+}
+.facet.kind.active {
+  background: var(--kc-bg);
+  box-shadow: inset 0 0 0 1px var(--kc);
   color: var(--fg);
 }
+.facet.kind.active .facet-label {
+  color: var(--kc-text);
+  font-weight: 700;
+}
 .facet.kind.active .facet-dot {
-  box-shadow: 0 0 0 3px rgba(255, 255, 255, 0.08);
+  box-shadow: 0 0 0 3px var(--kc-bg), 0 0 8px var(--kc);
 }
-/* 类型色（与列表行里的胶囊同色系） */
-.facet-dot.k-exe {
-  background: #cbd5e1;
+.facet.kind.active .n {
+  background: var(--kc);
+  color: #0a0d12;
+  opacity: 1;
+  font-weight: 700;
 }
-.facet-dot.k-cli {
-  background: #6ea8fe;
+
+/* 类型色（与列表行里的胶囊同色系，但更亮一档：这里是小字） */
+.facet.kind.k-exe {
+  --kc: #cbd5e1;
+  --kc-text: #d6dee8;
+  --kc-bg: rgba(203, 213, 225, 0.12);
 }
-.facet-dot.k-script {
-  background: #4ec98a;
+.facet.kind.k-cli {
+  --kc: #6ea8fe;
+  --kc-text: #9cc6ff;
+  --kc-bg: rgba(110, 168, 254, 0.14);
 }
-.facet-dot.k-shortcut {
-  background: #e7b04b;
+.facet.kind.k-script {
+  --kc: #4ec98a;
+  --kc-text: #86e3b4;
+  --kc-bg: rgba(78, 201, 138, 0.14);
 }
-.facet-dot.k-msix {
-  background: #a78bfa;
+.facet.kind.k-shortcut {
+  --kc: #e7b04b;
+  --kc-text: #f2cb84;
+  --kc-bg: rgba(231, 176, 75, 0.14);
 }
-.facet-dot.k-url {
-  background: #4ecdd6;
+.facet.kind.k-msix {
+  --kc: #a78bfa;
+  --kc-text: #c7b2ff;
+  --kc-bg: rgba(167, 139, 250, 0.14);
 }
-.facet-dot.k-plugin {
-  background: #94a3b8;
+.facet.kind.k-url {
+  --kc: #4ecdd6;
+  --kc-text: #83e2e8;
+  --kc-bg: rgba(78, 205, 214, 0.14);
+}
+.facet.kind.k-plugin {
+  --kc: #94a3b8;
+  --kc-text: #a9b6c6;
+  --kc-bg: rgba(148, 163, 184, 0.12);
 }
 
 .facet-empty {
