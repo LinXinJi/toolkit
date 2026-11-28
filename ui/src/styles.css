@@ -16,10 +16,11 @@
   --bg-3: #1f2937;
   --bg-sel: rgba(110, 168, 254, 0.14);
 
-  /* 文字三级 */
-  --fg: #e8eef6;
-  --fg-dim: #93a1b1;
-  --fg-faint: #808d9d;
+  /* 文字四级：主/次/弱/装饰。每一级都实测对比度，见 docs/03 */
+  --fg: #eef3f9; /* 16.6:1 on panel */
+  --fg-dim: #b8c4d3; /* 10.5:1 —— 标签、版本、次要值 */
+  --fg-faint: #97a5b5; /*  7.4:1 —— 路径、提示、状态栏 */
+  --fg-muted: #7b8899; /*  5.1:1 —— 只给占位符/分隔点这类装饰 */
 
   /* 细线 */
   --line: #212b37;
@@ -39,11 +40,13 @@
   --r-lg: 12px;
   --shadow: 0 8px 24px rgba(0, 0, 0, 0.32);
 
-  /* 字号 */
-  --fs-xs: 11px;
-  --fs-sm: 12px;
-  --fs: 13px;
-  --fs-lg: 17px;
+  /* 字号五档：micro(键帽/角标) < xs(标签/提示) < sm(次要值) < base(正文/列表) < lg(标题) */
+  --fs-micro: 10px;
+  --fs-xs: 11.5px;
+  --fs-sm: 12.5px;
+  --fs: 13.5px;
+  --fs-md: 15px;
+  --fs-lg: 21px;
 
   --mono: "Cascadia Mono", "JetBrains Mono", Consolas, "Courier New", monospace;
 
@@ -148,7 +151,7 @@ input,
 select,
 textarea {
   font: inherit;
-  font-size: var(--fs-sm);
+  font-size: var(--fs);
   color: inherit;
   background: var(--bg-1);
   border: 1px solid var(--line);
@@ -171,7 +174,7 @@ textarea:focus {
 }
 input::placeholder,
 textarea::placeholder {
-  color: var(--fg-faint);
+  color: var(--fg-muted);
 }
 
 .app {
@@ -199,7 +202,7 @@ textarea::placeholder {
   border-radius: 7px;
   background: linear-gradient(150deg, #6ea8fe, #3f7bd8 60%, #2b5aa8);
   color: #05101c;
-  font-size: 11px;
+  font-size: 11.5px;
   font-weight: 800;
   letter-spacing: 0.02em;
   box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.35), 0 2px 6px rgba(0, 0, 0, 0.35);
@@ -223,8 +226,8 @@ textarea::placeholder {
   box-shadow: 0 0 0 3px rgba(110, 168, 254, 0.14);
 }
 .search-wrap .search-icon {
-  color: var(--fg-faint);
-  font-size: 13px;
+  color: var(--fg-dim);
+  font-size: 14px;
   flex: none;
 }
 .search-wrap .search {
@@ -245,7 +248,7 @@ textarea::placeholder {
 .kbd {
   flex: none;
   font-family: var(--mono);
-  font-size: 10px;
+  font-size: var(--fs-micro);
   color: var(--fg-faint);
   border: 1px solid var(--line);
   border-bottom-width: 2px;
@@ -330,7 +333,7 @@ textarea::placeholder {
   border-radius: var(--r-sm);
   cursor: pointer;
   color: var(--fg-dim);
-  font-size: var(--fs-sm);
+  font-size: var(--fs);
   transition: background 120ms ease, color 120ms ease;
 }
 .facet:hover {
@@ -356,8 +359,9 @@ textarea::placeholder {
   align-items: center;
   justify-content: space-between;
   padding: 14px 10px 5px;
-  font-size: 10.5px;
-  letter-spacing: 0.1em;
+  font-size: var(--fs-xs);
+  font-weight: 600;
+  letter-spacing: 0.12em;
   text-transform: uppercase;
   color: var(--fg-faint);
 }
@@ -367,6 +371,7 @@ textarea::placeholder {
   color: var(--accent);
   cursor: pointer;
   font-size: var(--fs-xs);
+  font-weight: 500;
 }
 .facet-title .clear:hover {
   text-decoration: underline;
@@ -402,12 +407,14 @@ textarea::placeholder {
   box-shadow: inset 2px 0 0 var(--accent);
 }
 .row .name {
+  font-size: 14px;
+  font-weight: 500;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 .row.sel .name {
-  font-weight: 600;
+  font-weight: 700;
 }
 .row .ver {
   color: var(--fg-dim);
@@ -420,10 +427,10 @@ textarea::placeholder {
 .row .kind {
   justify-self: end;
   font-family: var(--mono);
-  font-size: 10px;
-  letter-spacing: 0.04em;
+  font-size: var(--fs-micro);
+  letter-spacing: 0.05em;
   text-transform: uppercase;
-  color: var(--fg-faint);
+  color: var(--fg-dim);
   background: rgba(255, 255, 255, 0.045);
   border: 1px solid var(--line-soft);
   border-radius: 999px;
@@ -502,14 +509,16 @@ textarea::placeholder {
 .detail h2 {
   margin: 0;
   font-size: var(--fs-lg);
-  font-weight: 650;
-  letter-spacing: 0.01em;
+  font-weight: 700;
+  letter-spacing: -0.01em;
+  line-height: 1.25;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 .detail .sub {
-  margin-top: 3px;
+  margin-top: 4px;
+  font-size: var(--fs-sm);
   color: var(--fg-faint);
   overflow: hidden;
   text-overflow: ellipsis;
@@ -518,9 +527,9 @@ textarea::placeholder {
 .detail-head .kind {
   flex: none;
   font-family: var(--mono);
-  font-size: 10px;
+  font-size: var(--fs-micro);
   text-transform: uppercase;
-  letter-spacing: 0.04em;
+  letter-spacing: 0.06em;
   color: var(--accent-2);
   background: rgba(110, 168, 254, 0.1);
   border: 1px solid rgba(110, 168, 254, 0.28);
@@ -541,16 +550,17 @@ textarea::placeholder {
   min-width: 0;
 }
 .kv dt {
-  color: var(--fg-faint);
+  color: var(--fg-dim);
   font-size: var(--fs-xs);
-  padding-top: 8px;
+  font-weight: 500;
+  padding-top: 7px;
   white-space: nowrap;
 }
 .kv dd {
   margin: 0;
   word-break: break-all;
-  font-size: var(--fs-sm);
-  color: #dde5ee;
+  font-size: var(--fs);
+  color: var(--fg);
 }
 
 .mono {
@@ -567,7 +577,7 @@ textarea::placeholder {
   margin: 12px 0 0;
   font-family: var(--mono);
   font-size: var(--fs-sm);
-  line-height: 1.6;
+  line-height: 1.65;
   white-space: pre-wrap;
   word-break: break-all;
   color: #a8c7fa;
@@ -584,8 +594,8 @@ textarea::placeholder {
 .hint {
   color: var(--fg-faint);
   font-size: var(--fs-xs);
-  margin-top: 12px;
-  line-height: 1.7;
+  margin-top: 14px;
+  line-height: 1.75;
 }
 .hint-inline {
   color: var(--warn);
@@ -617,8 +627,8 @@ button.link:hover:not(:disabled) {
   padding: 32px 24px;
   text-align: center;
   color: var(--fg-dim);
-  font-size: var(--fs-sm);
-  line-height: 1.9;
+  font-size: var(--fs);
+  line-height: 1.95;
 }
 .empty .glyph {
   font-size: 26px;
@@ -695,7 +705,7 @@ button.link:hover:not(:disabled) {
   display: flex;
   align-items: center;
   gap: 9px;
-  font-size: var(--fs-sm);
+  font-size: var(--fs);
 }
 .stage .dot {
   width: 12px;
@@ -713,6 +723,7 @@ button.link:hover:not(:disabled) {
 }
 .stage .msg {
   color: var(--fg-faint);
+  font-size: var(--fs-sm);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -810,7 +821,7 @@ button.link:hover:not(:disabled) {
   border-radius: 7px;
   cursor: pointer;
   color: var(--fg-dim);
-  font-size: var(--fs-sm);
+  font-size: var(--fs);
   transition: background 120ms ease, color 120ms ease;
 }
 .tab:hover {
@@ -833,7 +844,7 @@ button.link:hover:not(:disabled) {
   display: flex;
   align-items: center;
   gap: 8px;
-  font-size: var(--fs-sm);
+  font-size: var(--fs);
   color: var(--fg-dim);
 }
 .tabbar .grow {
@@ -873,10 +884,10 @@ button.link:hover:not(:disabled) {
   grid-template-columns: minmax(0, 1fr) 58px 54px 62px;
   gap: 8px;
   align-items: center;
-  padding: 6px 10px;
+  padding: 7px 10px;
   border-bottom: 1px solid var(--line-soft);
   cursor: pointer;
-  font-size: var(--fs-sm);
+  font-size: var(--fs);
   transition: background 100ms ease;
 }
 .docrow:hover {
@@ -934,8 +945,8 @@ button.link:hover:not(:disabled) {
   background: var(--bg-1);
 }
 .aihead {
-  font-weight: 600;
-  font-size: var(--fs-sm);
+  font-weight: 700;
+  font-size: var(--fs-md);
   color: var(--fg);
 }
 .draft,
@@ -953,7 +964,7 @@ button.link:hover:not(:disabled) {
 .answer .atext {
   color: var(--fg);
   line-height: 1.75;
-  font-size: var(--fs-sm);
+  font-size: var(--fs);
 }
 .askbox {
   font: inherit;
@@ -1023,7 +1034,8 @@ button.cite:hover:not(:disabled) {
 .import .field > label {
   color: var(--fg-dim);
   font-size: var(--fs-xs);
-  letter-spacing: 0.01em;
+  font-weight: 600;
+  letter-spacing: 0.02em;
 }
 .import .field input,
 .import .field select,
@@ -1102,7 +1114,7 @@ button.cite:hover:not(:disabled) {
   margin-top: 4px;
   padding-top: 14px;
   border-top: 1px solid var(--line-soft);
-  font-size: var(--fs-sm);
+  font-size: var(--fs);
 }
 .import-done {
   display: flex;
