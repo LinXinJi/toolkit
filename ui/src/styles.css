@@ -329,20 +329,33 @@ textarea::placeholder {
   padding-top: 12px;
   border-top: 1px solid var(--line-soft);
 }
+/* 分组标题：「视图」「按类型」
+   中文别用 uppercase + 0.14em 字距——那套是给拉丁小标题用的，中文会被拆得很散、
+   而且 faint 色的 11.5px 中文在深色底上就是"看不清"。
+   这里改成：12px / 700 / 0.04em 字距 / dim 色，并在前面加一枚 3px 强调色刻度，
+   分组边界靠"刻度 + 间距"，不靠把字做小做实。 */
 .facet-title {
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  padding: 0 8px 7px;
-  font-size: var(--fs-xs);
+  gap: 7px;
+  padding: 0 8px 8px;
+  font-size: var(--fs-sm);
   font-weight: 700;
-  letter-spacing: 0.14em;
-  text-transform: uppercase;
-  color: var(--fg-faint);
+  letter-spacing: 0.04em;
+  color: var(--fg-dim);
+  line-height: 1.2;
+}
+.facet-title::before {
+  content: "";
+  flex: none;
+  width: 3px;
+  height: 12px;
+  border-radius: 2px;
+  background: var(--accent);
+  opacity: 0.85;
 }
 .facet-title .clear {
-  text-transform: none;
+  margin-left: auto;
   letter-spacing: 0;
   color: var(--accent);
   cursor: pointer;
