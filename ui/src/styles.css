@@ -1136,6 +1136,67 @@ button.cite:hover:not(:disabled) {
   color: var(--accent);
 }
 
+
+/* ── 文档页签的空状态（卡片式，替代原来那段居中大白话）── */
+.docempty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 9px;
+  padding: 24px 20px 20px;
+  border: 1px solid var(--line);
+  border-radius: var(--r-lg);
+  background: linear-gradient(180deg, var(--bg-1), var(--bg-panel));
+  text-align: center;
+}
+.docempty .glyph {
+  font-size: 26px;
+  line-height: 1;
+  color: var(--fg-faint);
+}
+.docempty h3 {
+  margin: 2px 0 0;
+  font-size: var(--fs-md);
+  font-weight: 700;
+  letter-spacing: -0.005em;
+}
+.docempty p {
+  margin: 0;
+  max-width: 36em;
+  color: var(--fg-dim);
+  font-size: var(--fs-sm);
+  line-height: 1.7;
+}
+.docempty ul {
+  margin: 0;
+  padding-left: 20px;
+  max-width: 36em;
+  text-align: left;
+  color: var(--fg-dim);
+  font-size: var(--fs-sm);
+  line-height: 1.85;
+}
+.docempty ul li::marker {
+  color: var(--accent);
+}
+.docempty code {
+  font-family: var(--mono);
+  font-size: var(--fs-xs);
+  color: var(--accent-2);
+  background: rgba(110, 168, 254, 0.1);
+  border-radius: 4px;
+  padding: 1px 5px;
+}
+.docempty .note {
+  max-width: 36em;
+  color: var(--fg-faint);
+  font-size: var(--fs-xs);
+  line-height: 1.7;
+}
+.docempty button {
+  margin-top: 2px;
+}
+
 /* 尊重系统「减少动效」 */
 @media (prefers-reduced-motion: reduce) {
   *,

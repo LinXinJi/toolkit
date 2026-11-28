@@ -72,11 +72,13 @@ export default function DocTab({
     <div className="tabbody">
       <div className="tabbar">
         <span className="grow">
-          {docs.length > 0 ? `${docs.length} 篇文档` : "还没有索引文档"}
+          {docs.length > 0 ? `${docs.length} 篇文档` : "未索引"}
         </span>
-        <button onClick={() => void index()} disabled={busy}>
-          {busy ? "索引中…" : docs.length ? "重新索引" : "建立索引"}
-        </button>
+        {docs.length > 0 && (
+          <button onClick={() => void index()} disabled={busy}>
+            {busy ? "索引中…" : "重新索引"}
+          </button>
+        )}
         {current && (
           <button
             onClick={() => {
@@ -90,11 +92,24 @@ export default function DocTab({
       {notice && <div className="tabnotice">{notice}</div>}
 
       {docs.length === 0 ? (
-        <div className="empty">
-          旁边没有找到 README/手册。
-          <br />
-          点「建立索引」会扫工具目录（含一层 <span className="mono">docs/</span>）并抓一次{" "}
-          <span className="mono">--help</span>。
+        <div className="docempty">
+          <span className="glyph">▤</span>
+          <h3>这个工具还没有文档</h3>
+          <p>「建立索引」会做两件事，都是只读的（除了抓 --help）：</p>
+          <ul>
+            <li>
+              在程序所在目录（含一层 <code>docs/</code>）里找 README、CHANGELOG、手册
+            </li>
+            <li>
+              运行一次 <code>&lt;程序&gt; --help</code>，抓帮助文本（3 秒超时即结束进程）
+            </li>
+          </ul>
+          <button className="primary" onClick={() => void index()} disabled={busy}>
+            {busy ? "索引中…" : "建立索引"}
+          </button>
+          <div className="note">
+            PDF / CHM 只登记路径、不抽正文；索引后的正文参与「问文档」与全文检索。
+          </div>
         </div>
       ) : (
         <>
