@@ -622,7 +622,7 @@ export default function App() {
               return (
                 <div
                   key={v}
-                  className={`facet ${view === v ? "active" : ""}`}
+                  className={`facet v-${v} ${view === v ? "active" : ""}`}
                   onClick={() => setView(v)}
                   title={
                     v === "confirmed"
