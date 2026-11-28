@@ -270,6 +270,70 @@ pub fn read_doc_text(data_root: &Path, doc_id: i64) -> Option<String> {
     std::fs::read_to_string(doc_text_path(data_root, doc_id)).ok()
 }
 
+/// 手动登记一篇文档（用户指定的路径或 URL 文本文件）。
+///
+/// 自动发现只覆盖"程序旁边的 README / 一层 docs/"，但真实世界还有：
+/// 网上下载的手册、别的目录里的 CHANGELOG、自己写的笔记。所以给一个显式入口。
+///
+/// 返回 doc id；抽不出正文（PDF/CHM/二进制）也会登记，只是不参与全文检索。
+pub fn add_doc(
+    store: &Store,
+    data_root: &Path,
+    tool: &Tool,
+    path: &Path,
+    title: Option<&str>,
+) -> Result<i64> {
+    let tool_id = tool
+        .id
+        .ok_or_else(|| toolkit_store::Error::Msg("工具缺少 id，无法挂文档".to_string()))?;
+    let meta = std::fs::metadata(path).ok();
+    let body = extract_text(path);
+    let name = path
+        .file_name()
+        .map(|s| s.to_string_lossy().to_string())
+        .unwrap_or_else(|| path.display().to_string());
+    let title = title
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| {
+            path.file_stem()
+                .map(|s| s.to_string_lossy().to_string())
+                .unwrap_or_else(|| name.clone())
+        });
+    // 类型：按扩展名给个合理的 kind，便于「文档」页签按类型筛
+    let kind = match ext_of(path).as_str() {
+        "pdf" => "pdf",
+        "chm" => "chm",
+        "html" | "htm" => "manual",
+        _ => "manual",
+    };
+    let row = DocRow {
+        id: 0,
+        tool_id: Some(tool_id),
+        title,
+        uri: path.display().to_string(),
+        kind: kind.to_string(),
+        lang: None,
+        bytes: meta.as_ref().map(|m| m.len() as i64),
+        mtime: meta
+            .as_ref()
+            .and_then(|m| m.modified().ok())
+            .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+            .map(|d| d.as_millis() as i64),
+        summary: None,
+        summary_src: None,
+        last_open: None,
+    };
+    let text = body.clone().unwrap_or_default();
+    let id = store.upsert_doc(row, text.clone())?;
+    if body.is_some() {
+        let dir = data_root.join("docs");
+        std::fs::create_dir_all(&dir)?;
+        std::fs::write(doc_text_path(data_root, id), &text)?;
+    }
+    Ok(id)
+}
+
 /// 把一个工具的文档全部登记 + 建索引
 pub fn index_tool_docs(
     store: &Store,

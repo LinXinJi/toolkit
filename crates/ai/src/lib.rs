@@ -117,6 +117,8 @@ pub struct ChatReply {
     pub tokens_out: i64,
     /// 是否命中本地缓存（命中则不花钱）
     pub cached: bool,
+    /// 模型输出是否被 max_tokens 截断（`finish_reason == "length"`）
+    pub truncated: bool,
 }
 
 #[derive(Debug, Deserialize)]
@@ -129,6 +131,8 @@ struct ApiResponse {
 #[derive(Debug, Deserialize)]
 struct Choice {
     message: Msg,
+    #[serde(default)]
+    finish_reason: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -178,18 +182,46 @@ pub fn chat(
         });
     }
 
+    // 描述类输出是"两段中文 + JSON 壳"，800 有时不够会把 detail 掐断，
+    // 所以按任务给预算：短任务（DSL）小，长任务（描述/问答）大。
+    let budget = match task {
+        "dsl" => 240,
+        "describe" | "ask" => 1400,
+        _ => 800,
+    };
     let body = serde_json::json!({
         "model": cfg.model,
         "temperature": 0.2,
-        "max_tokens": 800,
+        "max_tokens": budget,
         "messages": [
             { "role": "system", "content": system },
             { "role": "user", "content": user },
         ]
     });
 
-    let (text, tin, tout) =
+    let (mut text, mut tin, mut tout, mut truncated) =
         post_chat(&cfg.endpoint(), cfg.api_key.as_deref().unwrap_or(""), &body)?;
+
+    // 被掐断就重试一次，把预算翻倍——比把半个 JSON 交给解析器划算得多
+    if truncated {
+        let retry = serde_json::json!({
+            "model": cfg.model,
+            "temperature": 0.2,
+            "max_tokens": budget * 2,
+            "messages": [
+                { "role": "system", "content": system },
+                { "role": "user", "content": format!("{user}\n\n（重要）总长度控制在 400 字以内，detail 不要逐条罗列参数。") },
+            ]
+        });
+        if let Ok((t2, i2, o2, tr2)) =
+            post_chat(&cfg.endpoint(), cfg.api_key.as_deref().unwrap_or(""), &retry)
+        {
+            text = t2;
+            tin += i2;
+            tout += o2;
+            truncated = tr2;
+        }
+    }
     store.ai_cache_put(
         key,
         task.to_string(),
@@ -211,6 +243,7 @@ pub fn chat(
         tokens_in: tin,
         tokens_out: tout,
         cached: false,
+        truncated,
     })
 }
 
@@ -228,7 +261,7 @@ pub fn cache_key(model: &str, task: &str, system: &str, user: &str) -> String {
 }
 
 /// 调 curl 发请求。Key 写在临时 --config 文件里，不进命令行。
-fn post_chat(url: &str, key: &str, body: &serde_json::Value) -> AiResult<(String, i64, i64)> {
+fn post_chat(url: &str, key: &str, body: &serde_json::Value) -> AiResult<(String, i64, i64, bool)> {
     let tmp = std::env::temp_dir();
     let stamp = toolkit_platform::now_ms();
     let body_path: PathBuf = tmp.join(format!("tk-ai-body-{stamp}.json"));
@@ -275,16 +308,19 @@ fn post_chat(url: &str, key: &str, body: &serde_json::Value) -> AiResult<(String
             stdout.chars().take(200).collect::<String>()
         ))
     })?;
-    let text = parsed
+    let choice = parsed
         .choices
         .first()
-        .map(|c| c.message.content.trim().to_string())
         .ok_or_else(|| Error::Parse("响应里没有 choices".to_string()))?;
+    let text = choice.message.content.trim().to_string();
+    // finish_reason=length 说明被 max_tokens 掐断——JSON 会缺右括号，
+    // 上层必须知道这件事，否则只能拿到"半个 JSON 当描述"这种垃圾
+    let truncated = choice.finish_reason.as_deref() == Some("length");
     let (tin, tout) = parsed
         .usage
         .map(|u| (u.prompt_tokens, u.completion_tokens))
         .unwrap_or((0, 0));
-    Ok((text, tin, tout))
+    Ok((text, tin, tout, truncated))
 }
 
 /// 发送前脱敏：家目录整体换成 `%USERPROFILE%`，

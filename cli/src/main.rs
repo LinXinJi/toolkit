@@ -1249,6 +1249,16 @@ enum DocCmd {
         #[arg(long)]
         yes: bool,
     },
+    /// 手动登记一篇文档（自动发现覆盖不到的手册/笔记，pdf·chm 只登记不抽正文）
+    Add {
+        /// 工具 id 或名字
+        tool: String,
+        /// 文档文件路径
+        path: PathBuf,
+        /// 覆盖显示标题（默认用文件名）
+        #[arg(long)]
+        title: Option<String>,
+    },
     /// 列出已索引的文档
     List {
         #[arg(long)]
@@ -1278,6 +1288,21 @@ fn doccmd(store: &Store, data: &DataDir, action: DocCmd) -> Result<()> {
             help_text,
             yes,
         } => doc_discover(store, data, tool, all, help_text, yes),
+        DocCmd::Add { tool, path, title } => {
+            let t = wizard::resolve_tool(store, &tool)?;
+            if !path.exists() {
+                anyhow::bail!("文件不存在：{}", path.display());
+            }
+            let data_root = store.data_root()?;
+            let id = toolkit_discover::docs::add_doc(store, &data_root, &t, &path, title.as_deref())?;
+            let has_text = store.read_doc_text(id).is_some();
+            println!(
+                "已登记文档 #{id} → {}（{}）",
+                path.display(),
+                if has_text { "可全文检索" } else { "仅登记，无正文" }
+            );
+            Ok(())
+        }
         DocCmd::List { tool, limit } => {
             let tid = match tool {
                 Some(k) => Some(wizard::resolve_tool(store, &k)?.id.unwrap_or(0)),

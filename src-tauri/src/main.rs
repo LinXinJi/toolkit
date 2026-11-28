@@ -1077,6 +1077,35 @@ fn doc_open(app: State<App>, doc_id: i64) -> R<()> {
     Ok(())
 }
 
+/// 手动登记一篇文档（自动发现覆盖不到的手册 / 笔记）
+#[tauri::command]
+fn doc_add(app: State<App>, tool_id: i64, path: String, title: Option<String>) -> R<String> {
+    let tool = app
+        .store
+        .get(tool_id)
+        .map_err(err)?
+        .ok_or_else(|| format!("工具 #{tool_id} 不存在"))?;
+    let p = toolkit_platform::paths::clean_input_path(&path);
+    if p.as_os_str().is_empty() {
+        return Err("路径不能为空".to_string());
+    }
+    if !p.exists() {
+        return Err(format!("文件不存在：{}", p.display()));
+    }
+    let data_root = app.store.data_root().map_err(err)?;
+    let id = toolkit_discover::docs::add_doc(&app.store, &data_root, &tool, &p, title.as_deref())
+        .map_err(err)?;
+    let has_text = app.store.read_doc_text(id).is_some();
+    Ok(format!(
+        "已登记文档 #{id}（{}）",
+        if has_text {
+            "可全文检索"
+        } else {
+            "仅登记，无正文可检索"
+        }
+    ))
+}
+
 /// 为一个工具建立文档索引（面板上的"建立索引"按钮）
 #[tauri::command]
 fn doc_index_tool(app: State<App>, tool_id: i64) -> R<String> {
@@ -1303,6 +1332,7 @@ fn main() {
             config_restore,
             config_open,
             tool_docs,
+            doc_add,
             doc_text,
             doc_open,
             doc_index_tool,

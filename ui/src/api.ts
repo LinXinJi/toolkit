@@ -310,6 +310,8 @@ export const api = {
   docText: (docId: number) => invoke<DocText>("doc_text", { docId }),
   docOpen: (docId: number) => invoke<void>("doc_open", { docId }),
   docIndexTool: (toolId: number) => invoke<string>("doc_index_tool", { toolId }),
+  docAdd: (toolId: number, path: string, title: string | null) =>
+    invoke<string>("doc_add", { toolId, path, title }),
 
   // ── AI（M4b）──
   aiState: () => invoke<AiState>("ai_state"),

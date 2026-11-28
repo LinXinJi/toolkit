@@ -23,6 +23,82 @@ pub struct DescribeDraft {
     pub degraded: bool,
 }
 
+/// 从（可能被截断的）JSON 里抠出某个字段的字符串值。
+/// 之所以要有这一步：模型被 `max_tokens` 掐断时，整个 `{...}` 不合法，
+/// 以前的做法是"降级取首行"，于是用户看到的一句话描述变成了
+/// `{"summary":"Piik 的控制台入口程序：…`——比没有还糟。
+fn grab_field(text: &str, key: &str) -> Option<String> {
+    let pat = format!("\"{key}\"");
+    let start = text.find(&pat)? + pat.len();
+    let rest = &text[start..];
+    let colon = rest.find(':')?;
+    let rest = rest[colon + 1..].trim_start();
+    let rest = rest.strip_prefix('"')?;
+    // 手写扫描：处理转义，遇到未闭合的引号就吃到结尾（截断情形）
+    let mut out = String::new();
+    let mut escaped = false;
+    for c in rest.chars() {
+        if escaped {
+            out.push(match c {
+                'n' => '\n',
+                't' => '\t',
+                other => other,
+            });
+            escaped = false;
+            continue;
+        }
+        match c {
+            '\\' => escaped = true,
+            '"' => return Some(out.trim().to_string()).filter(|s| !s.is_empty()),
+            other => out.push(other),
+        }
+    }
+    let tail = out.trim().to_string();
+    (!tail.is_empty()).then_some(tail)
+}
+
+/// 尽量把截断的 JSON 补成合法的（补引号/补右括号），成功则交给 serde
+fn repair_json(slice: &str) -> Option<serde_json::Value> {
+    let mut text = slice.trim().to_string();
+    // 先试原样
+    if let Ok(v) = serde_json::from_str::<serde_json::Value>(&text) {
+        return Some(v);
+    }
+    // 逐级修补：截断通常停在字符串中间
+    for _ in 0..3 {
+        let mut fixed = text.clone();
+        if !fixed.ends_with('}') {
+            // 数一下未闭合的引号
+            let mut in_str = false;
+            let mut esc = false;
+            for c in fixed.chars() {
+                if esc {
+                    esc = false;
+                    continue;
+                }
+                match c {
+                    '\\' => esc = true,
+                    '"' => in_str = !in_str,
+                    _ => {}
+                }
+            }
+            if in_str {
+                fixed.push('"');
+            }
+            // 去掉可能悬空的逗号，再补右括号
+            while fixed.ends_with(',') || fixed.ends_with(' ') {
+                fixed.pop();
+            }
+            fixed.push('}');
+        }
+        if let Ok(v) = serde_json::from_str::<serde_json::Value>(&fixed) {
+            return Some(v);
+        }
+        text = fixed;
+    }
+    None
+}
+
 /// 解析模型返回的 JSON；解析不了就降级取首行（不报错，别让一个脏输出打断批量）
 pub fn parse_describe(raw: &str) -> DescribeDraft {
     // 容错：剥掉可能的 ```json 包裹，找到第一个 { 到最后一个 }
@@ -30,9 +106,11 @@ pub fn parse_describe(raw: &str) -> DescribeDraft {
         .trim()
         .trim_start_matches("```json")
         .trim_start_matches("```");
-    if let (Some(a), Some(b)) = (cleaned.find('{'), cleaned.rfind('}')) {
-        let slice = &cleaned[a..=b];
-        if let Ok(v) = serde_json::from_str::<serde_json::Value>(slice) {
+    if let Some(a) = cleaned.find('{') {
+        // 有右括号就截到最后一个 }（跳过 ``` 之类的尾巴）；没有（被截断）就取到结尾
+        let end = cleaned.rfind('}').map(|i| i + 1).unwrap_or(cleaned.len());
+        let slice = &cleaned[a..end];
+        if let Some(v) = repair_json(slice) {
             // 兼容两代字段名：新 prompt 用 summary/detail，老缓存/模型可能仍给 desc
             let pick = |keys: &[&str]| -> String {
                 keys.iter()
@@ -93,7 +171,32 @@ pub fn parse_describe(raw: &str) -> DescribeDraft {
             }
         }
     }
-    // 降级：取首行
+    // 走到这里说明 JSON 不合法（多半是被 max_tokens 掐断）。
+    // 先按字段名硬抠：截断的 JSON 里 summary 通常在 detail 之前，能抠出来
+    let looked_like_json = raw.trim_start().starts_with('{');
+    if looked_like_json {
+        if let Some(summary) = grab_field(raw, "summary").or_else(|| grab_field(raw, "desc")) {
+            let detail = grab_field(raw, "detail").or_else(|| grab_field(raw, "desc_long"));
+            return DescribeDraft {
+                desc_short: summary.chars().take(160).collect(),
+                desc_long: detail.map(|d| d.chars().take(600).collect()),
+                tags: Vec::new(),
+                category: None,
+                basis: None,
+                degraded: false,
+            };
+        }
+        // 一个字段都抠不出来 → 明确告诉用户"输出被截断了"，而不是贴半截 JSON
+        return DescribeDraft {
+            desc_short: "（模型输出被截断，请点「跳过缓存再生成」重试）".to_string(),
+            desc_long: None,
+            tags: Vec::new(),
+            category: None,
+            basis: None,
+            degraded: true,
+        };
+    }
+    // 降级：取首行（纯文本输出，不是 JSON）
     let first = raw
         .lines()
         .map(|l| l.trim())
@@ -355,6 +458,25 @@ mod tests {
         assert_eq!(d.desc_short, long, "短描述不该被截断");
         let detail = d.desc_long.expect("应解析出详细描述");
         assert!(detail.chars().count() >= long.chars().count(), "详细描述要完整保留");
+    }
+
+    #[test]
+    fn truncated_json_still_yields_summary_instead_of_raw_json() {
+        // 真实事故：max_tokens 掐断后，一段大白话被当成"一句话描述"显示，内容是
+        // {"summary":"Piik 的控制台入口程序：…（detail 停在 "-port"）
+        let half = r#"{"summary":"Piik 的控制台入口程序：它在本地启动 Piik 服务（默认端口 8787）。","detail":"运行时由命令行参数控制：-local 使用自带的本地 room authority，-port"#;
+        let d = parse_describe(half);
+        assert!(!d.degraded, "字段能抠出来就不该标降级");
+        assert_eq!(d.desc_short, "Piik 的控制台入口程序：它在本地启动 Piik 服务（默认端口 8787）。");
+        let detail = d.desc_long.expect("截断的 detail 也要保留");
+        assert!(detail.contains("-port"), "{detail}");
+        assert!(!detail.contains('{'), "不能把 JSON 语法漏进正文: {detail}");
+
+        // 连字段都抠不出来 → 明确提示重试，绝不把裸 JSON 当描述
+        let d2 = parse_describe(r#"{"summ"#);
+        assert!(d2.degraded);
+        assert!(!d2.desc_short.starts_with('{'), "{}", d2.desc_short);
+        assert!(d2.desc_short.contains("截断"), "{}", d2.desc_short);
     }
 
     #[test]

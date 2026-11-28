@@ -1705,6 +1705,16 @@ button.cite:hover:not(:disabled) {
   flex-wrap: wrap;
   gap: 5px;
 }
+/* 手动添加文档一行（输入 + 按钮） */
+.docadd {
+  display: flex;
+  gap: 8px;
+}
+.docadd input {
+  flex: 1;
+  min-width: 0;
+}
+
 /* 尊重系统「减少动效」 */
 @media (prefers-reduced-motion: reduce) {
   *,

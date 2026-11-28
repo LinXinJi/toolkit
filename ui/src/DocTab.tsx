@@ -14,6 +14,8 @@ export default function DocTab({
   const [preview, setPreview] = useState<DocText | null>(null);
   const [notice, setNotice] = useState("");
   const [busy, setBusy] = useState(false);
+  /** 手动登记一篇文档（自动发现覆盖不到的手册/笔记） */
+  const [addPath, setAddPath] = useState("");
 
   const reload = useCallback(async () => {
     try {
@@ -66,6 +68,24 @@ export default function DocTab({
     }
   };
 
+  const addDoc = async () => {
+    const p = addPath.trim();
+    if (!p) return;
+    setBusy(true);
+    setNotice("");
+    try {
+      const msg = await api.docAdd(toolId, p, null);
+      setNotice(msg);
+      setAddPath("");
+      const list = await reload();
+      setActive(list[0]?.id ?? null);
+    } catch (e) {
+      setNotice(`添加失败：${String(e)}`);
+    } finally {
+      setBusy(false);
+    }
+  };
+
   const current = docs.find((d) => d.id === active) ?? null;
 
   return (
@@ -90,6 +110,21 @@ export default function DocTab({
         )}
       </div>
       {notice && <div className="tabnotice">{notice}</div>}
+
+      <div className="docadd">
+        <input
+          className="mono"
+          placeholder="手动添加文档：D:\手册\piik.md 或 %USERPROFILE%\Documents\notes.txt（pdf/chm 只登记）"
+          value={addPath}
+          onChange={(e) => setAddPath(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === "Enter") void addDoc();
+          }}
+        />
+        <button onClick={() => void addDoc()} disabled={busy || !addPath.trim()}>
+          添加
+        </button>
+      </div>
 
       {docs.length === 0 ? (
         <div className="docempty">
