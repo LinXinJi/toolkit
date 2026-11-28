@@ -284,3 +284,83 @@ fn search_dsl_filters() {
     assert_eq!(store.search(&query::parse("fav:1")).unwrap().len(), 1);
     assert_eq!(store.search(&query::parse("工具")).unwrap().len(), 2);
 }
+
+/// 回归：左栏「按类型」的计数必须与真实总数一致，不能拿列表前 N 条去数。
+///
+/// 真实事故：界面上「脚本」显示 1 条，点进去 142 条 —— 因为前端把
+/// `search(limit=500)` 的结果按 kind 累加，而脚本类的 `use_score` 偏低，
+/// 挤不进前 500。现在计数走 SQL `GROUP BY kind`，与列表同一套过滤。
+#[test]
+fn count_by_kind_is_not_limited_by_page_size() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = open(&dir);
+
+    let mut tools = Vec::new();
+    // 300 个 exe：use_score 高，会霸占列表前 N 条
+    for i in 0..300 {
+        let mut t = fake_tool(i, &format!("gui{i:04}"), "GUI 工具", 1_800_000_000_000 + i as i64);
+        t.kind = ToolKind::Exe;
+        t.use_score = 0.9;
+        tools.push(t);
+    }
+    // 40 个脚本：use_score 低，永远排在后面
+    for i in 0..40 {
+        let mut t = fake_tool(
+            1000 + i,
+            &format!("script{i:04}"),
+            "脚本工具",
+            1_800_000_000_000 + i as i64,
+        );
+        t.kind = ToolKind::Script;
+        t.use_score = 0.0;
+        tools.push(t);
+    }
+    store.upsert_many(tools).unwrap();
+
+    // 列表只取 100 条：脚本一条都不该出现在里面（这正是 bug 的成因）
+    let q = SearchQuery {
+        limit: 100,
+        ..query::parse("")
+    };
+    let page = store.search(&q).unwrap();
+    assert_eq!(page.len(), 100);
+    let scripts_in_page = page.iter().filter(|t| t.kind == ToolKind::Script).count();
+    assert_eq!(scripts_in_page, 0, "前 100 条本来就轮不到脚本");
+
+    // 计数不受 limit 影响
+    let counts = store.count_by_kind(&q).unwrap();
+    let get = |k: &str| {
+        counts
+            .iter()
+            .find(|(name, _)| name == k)
+            .map(|(_, n)| *n)
+            .unwrap_or(0)
+    };
+    assert_eq!(get("exe"), 300, "exe 总数: {counts:?}");
+    assert_eq!(get("script"), 40, "脚本总数不该受分页影响: {counts:?}");
+
+    // 带文本查询时也要一致：搜 "script" 后仍应数到 40 个脚本
+    let q2 = SearchQuery {
+        limit: 5,
+        ..query::parse("script")
+    };
+    let counts2 = store.count_by_kind(&q2).unwrap();
+    let scripts2 = counts2
+        .iter()
+        .find(|(name, _)| name == "script")
+        .map(|(_, n)| *n)
+        .unwrap_or(0);
+    assert_eq!(scripts2, 40, "文本条件下计数也要准: {counts2:?}");
+
+    // 视图过滤同样生效：草稿不计入
+    let mut draft = fake_tool(9999, "draft-tool", "草稿", 1_800_000_000_000);
+    draft.review_state = toolkit_core::model::ReviewState::Pending;
+    store.upsert_one(draft).unwrap();
+    let counts3 = store.count_by_kind(&query::parse("")).unwrap();
+    let exe3 = counts3
+        .iter()
+        .find(|(name, _)| name == "exe")
+        .map(|(_, n)| *n)
+        .unwrap_or(0);
+    assert_eq!(exe3, 300, "草稿不该出现在已确认的计数里: {counts3:?}");
+}

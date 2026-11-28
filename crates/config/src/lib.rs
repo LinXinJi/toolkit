@@ -399,6 +399,21 @@ fn effective_sensitive(cfg: &ConfigFile) -> bool {
 // ── 预览（敏感掩码）─────────────────────────────────────────────────────
 
 pub fn preview(cfg: &ConfigFile) -> Result<String> {
+    let text = read_config_text(cfg)?;
+    Ok(if effective_sensitive(cfg) {
+        mask_secrets(&text)
+    } else {
+        text
+    })
+}
+
+/// 原样预览（**不掩码**）。只给"用户显式点了显示明文"这类场景用：
+/// 界面必须先提示风险，调用方也要把这个动作当成一次明确的授权。
+pub fn preview_raw(cfg: &ConfigFile) -> Result<String> {
+    read_config_text(cfg)
+}
+
+fn read_config_text(cfg: &ConfigFile) -> Result<String> {
     let p = PathBuf::from(&cfg.path);
     if !p.exists() {
         return Ok(format!("（文件不存在）{}", cfg.path));
@@ -412,12 +427,7 @@ pub fn preview(cfg: &ConfigFile) -> Result<String> {
     if bytes.iter().take(4096).any(|b| *b == 0) {
         return Ok(format!("（二进制文件，{} 字节）", bytes.len()));
     }
-    let text = String::from_utf8_lossy(&bytes).to_string();
-    Ok(if effective_sensitive(cfg) {
-        mask_secrets(&text)
-    } else {
-        text
-    })
+    Ok(String::from_utf8_lossy(&bytes).to_string())
 }
 
 fn list_dir(dir: &Path, depth: usize, out: &mut String) -> std::io::Result<()> {
@@ -456,9 +466,15 @@ pub fn mask_secrets(text: &str) -> String {
         .any(|w| lower.contains(w));
         if looks_sensitive {
             if let Some(pos) = line.find('=').or_else(|| line.find(':')) {
-                let (head, _) = line.split_at(pos + 1);
-                out.push_str(head);
-                out.push_str(" ****（已掩码）\n");
+                // 只打码"这个键的值"，别把同一行的其它字段一起吃掉：
+                // 单行 JSON 配置很常见（`{"api_key":"...","name":"x"}`），
+                // 整行掩码会让预览变成一片 ****，用户反而看不出结构。
+                let rest = &line[pos + 1..];
+                let cut = value_end(rest);
+                out.push_str(&line[..pos + 1]);
+                out.push_str(" ****（已掩码）");
+                out.push_str(&rest[cut..]);
+                out.push('\n');
                 continue;
             }
         }
@@ -466,6 +482,34 @@ pub fn mask_secrets(text: &str) -> String {
         out.push('\n');
     }
     out
+}
+
+/// 值的结束位置：引号外的第一个 `,` `}` `]`，没有就到行尾。
+/// 用引号状态机是为了不把 `key = "a,b"` 里的逗号当成边界（那会漏出半截密钥）。
+fn value_end(rest: &str) -> usize {
+    let mut quote: Option<char> = None;
+    let mut escaped = false;
+    for (i, c) in rest.char_indices() {
+        if escaped {
+            escaped = false;
+            continue;
+        }
+        match quote {
+            Some(q) => {
+                if c == '\\' {
+                    escaped = true;
+                } else if c == q {
+                    quote = None;
+                }
+            }
+            None => match c {
+                '"' | '\'' => quote = Some(c),
+                ',' | '}' | ']' => return i,
+                _ => {}
+            },
+        }
+    }
+    rest.len()
 }
 
 // ── 候选探测 ─────────────────────────────────────────────────────────────
@@ -704,6 +748,37 @@ mod tests {
         assert!(!cands.iter().any(|c| c.path.ends_with("readme.txt")));
         assert!(!cands.iter().any(|c| c.path.ends_with("unins000.exe")));
         assert_eq!(store.count().unwrap(), before, "探测候选不能写库");
+    }
+
+    #[test]
+    fn preview_masks_but_raw_does_not() {
+        // 敏感文件：默认预览打码，只有显式走 preview_raw 才给明文（GUI 的"显示明文"按钮）
+        let tmp = tempfile::tempdir().unwrap();
+        let p = tmp.path().join("settings.json");
+        let store = open_store(&tmp.path().join("data"));
+        let tool = make_tool(&store, p.parent().unwrap());
+        let mut cfg = ConfigFile::new(tool.id.unwrap(), &p, toolkit_platform::now_ms());
+
+        // 单行 JSON：打码只吃"值"，同行的其它字段要留着
+        std::fs::write(&p, br#"{"api_key":"sk-SUPER-SECRET-123","name":"x"}"#).unwrap();
+        sniff_sensitive(&mut cfg);
+        assert!(cfg.sensitive, "含 api_key 的文件应被判定为敏感");
+
+        let masked = preview(&cfg).unwrap();
+        assert!(
+            !masked.contains("sk-SUPER-SECRET-123"),
+            "默认预览必须打码: {masked}"
+        );
+        assert!(masked.contains("name"), "同一行的其它字段应保留: {masked}");
+
+        let raw = preview_raw(&cfg).unwrap();
+        assert!(raw.contains("sk-SUPER-SECRET-123"), "显式要明文时才给");
+
+        // 多行 ini / env 形态同样只打码值
+        std::fs::write(&p, b"token=abc123\nname=hello\n").unwrap();
+        let m2 = preview(&cfg).unwrap();
+        assert!(!m2.contains("abc123"), "token 值必须打码: {m2}");
+        assert!(m2.contains("name=hello"), "下一行不受影响: {m2}");
     }
 
     #[test]

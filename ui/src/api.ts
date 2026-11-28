@@ -203,11 +203,62 @@ export interface IgnorePayload {
   pending: number;
 }
 
+// ── 配置文件管理（docs/04 §5）──
+
+/** 已登记的配置：一个工具可挂多个（文件或整个目录） */
+export interface ConfigRow {
+  id: number;
+  path: string;
+  kind: string;
+  fmt: string | null;
+  label: string | null;
+  sensitive: boolean;
+  exists: boolean;
+  size_bytes: number | null;
+  mtime: number | null;
+  sha256: string | null;
+  snapshots: number;
+  added_at: number;
+  name: string;
+}
+
+export interface ConfigCandidate {
+  path: string;
+  kind: string;
+  reason: string;
+  sensitive: boolean;
+  exists: boolean;
+  registered: boolean;
+}
+
+export interface SnapshotRow {
+  id: number;
+  taken_at: number;
+  reason: string;
+  bytes: number | null;
+  note: string | null;
+}
+
+export interface ConfigPreview {
+  path: string;
+  masked: string;
+  raw: string | null;
+  sensitive: boolean;
+  is_dir: boolean;
+}
+
+/** 左栏「按类型」的计数（后端 GROUP BY，不受列表分页影响） */
+export interface KindCount {
+  kind: Kind;
+  n: number;
+}
+
 export const api = {
   envInfo: () => invoke<EnvInfo>("env_info"),
   search: (q: string, limit = 200, offset = 0) =>
     invoke<ToolSummary[]>("search", { q, limit, offset }),
   pending: (limit = 200) => invoke<ToolSummary[]>("pending", { limit }),
+  kindCounts: (q: string) => invoke<KindCount[]>("kind_counts", { q }),
   detail: (id: number) => invoke<Tool | null>("tool_detail", { id }),
   review: (ids: number[], action: "accept" | "reject" | "pending") =>
     invoke<number>("review", { ids, action }),
@@ -231,6 +282,23 @@ export const api = {
 
   /** 取消正在进行的目录扫描（置位取消令牌，遍历会尽快退出） */
   cancelScan: () => invoke<boolean>("cancel_scan"),
+
+  // ── 配置文件 ──
+  toolConfigs: (toolId: number) => invoke<ConfigRow[]>("tool_configs", { toolId }),
+  configCandidates: (toolId: number) =>
+    invoke<ConfigCandidate[]>("config_candidates", { toolId }),
+  configRegister: (toolId: number, path: string, label: string | null) =>
+    invoke<ConfigRow>("config_register", { toolId, path, label }),
+  configPreview: (configId: number, raw: boolean) =>
+    invoke<ConfigPreview>("config_preview", { configId, raw }),
+  configSnapshot: (configId: number, note: string | null) =>
+    invoke<SnapshotRow[]>("config_snapshot", { configId, note }),
+  configSnapshots: (configId: number) =>
+    invoke<SnapshotRow[]>("config_snapshots", { configId }),
+  configDiff: (configId: number) => invoke<string>("config_diff", { configId }),
+  configRestore: (configId: number, snapshotId: number) =>
+    invoke<string>("config_restore", { configId, snapshotId }),
+  configOpen: (configId: number) => invoke<void>("config_open", { configId }),
 
   // ── 文档（M3b）──
   toolDocs: (toolId: number) => invoke<DocSummary[]>("tool_docs", { toolId }),

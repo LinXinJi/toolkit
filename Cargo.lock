@@ -4144,6 +4144,7 @@ dependencies = [
  "tauri",
  "tauri-build",
  "toolkit-ai",
+ "toolkit-config",
  "toolkit-core",
  "toolkit-discover",
  "toolkit-launch",

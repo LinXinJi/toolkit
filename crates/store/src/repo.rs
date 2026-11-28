@@ -418,34 +418,21 @@ pub fn search(conn: &Connection, q: &SearchQuery) -> Result<Vec<ToolSummary>> {
     Ok(out)
 }
 
-/// 一次具体查询：`fts` 与 `like` 互斥（都不给 = 纯过滤列表）。
-fn run_query(
-    conn: &Connection,
+/// 把 `SearchQuery` 里的过滤条件压成 (条件片段, 绑定值)。
+///
+/// 抽出来是为了让「按类型计数」（`count_by_kind`）和「列表」（`run_query`）
+/// 用**同一套过滤逻辑**——计数和列表不一致是很烦人的 bug（曾经就发生过：
+/// 前端拿列表前 500 条去数，脚本类显示 1 条，点进去 142 条）。
+///
+/// `include_kinds=false` 时跳过 `kind:` 过滤：计数时要按 kind 分组，
+/// 不能先用 kind 把结果筛成一种。
+fn push_filters(
+    conds: &mut Vec<String>,
+    vals: &mut Vec<rusqlite::types::Value>,
     q: &SearchQuery,
-    fts: Option<&str>,
-    like: Option<&str>,
-    exclude: &std::collections::HashSet<i64>,
-    limit: usize,
-) -> Result<Vec<ToolSummary>> {
-    let mut sql = format!("SELECT {SUMMARY_COLS} FROM tools t");
-    if fts.is_some() {
-        sql.push_str(" JOIN tools_fts ON tools_fts.rowid = t.id");
-    }
-
-    let mut conds: Vec<String> = Vec::new();
-    let mut vals: Vec<rusqlite::types::Value> = Vec::new();
-
-    if let Some(e) = fts {
-        conds.push("tools_fts MATCH ?".to_string());
-        vals.push(rusqlite::types::Value::Text(e.to_string()));
-    }
-    if let Some(pattern) = like {
-        conds.push("(lower(t.name) LIKE ? OR lower(t.path) LIKE ?)".to_string());
-        let p = format!("%{}%", pattern.to_lowercase());
-        vals.push(rusqlite::types::Value::Text(p.clone()));
-        vals.push(rusqlite::types::Value::Text(p));
-    }
-    if !q.kinds.is_empty() {
+    include_kinds: bool,
+) {
+    if include_kinds && !q.kinds.is_empty() {
         let ph = vec!["?"; q.kinds.len()].join(",");
         conds.push(format!("t.kind IN ({ph})"));
         for k in &q.kinds {
@@ -479,6 +466,83 @@ fn run_query(
         );
         vals.push(rusqlite::types::Value::Text(c.clone()));
     }
+}
+
+/// 按类型计数：与列表用同一套过滤，但**不受 limit 影响**。
+///
+/// 文本条件用「FTS 成员 OR LIKE」，与 `search` 的两轮语义对齐：
+/// 列表是"先 FTS 再 LIKE 补名额"，计数则是"任意一轮能命中就算一条"。
+pub fn count_by_kind(conn: &Connection, q: &SearchQuery) -> Result<Vec<(String, i64)>> {
+    let tokens = query_tokens(&q.free);
+    let expr = match_expr(&tokens);
+    let like = tokens.raw.to_lowercase();
+
+    let mut conds: Vec<String> = Vec::new();
+    let mut vals: Vec<rusqlite::types::Value> = Vec::new();
+    push_filters(&mut conds, &mut vals, q, false);
+
+    if let Some(e) = &expr {
+        conds.push(
+            "(t.id IN (SELECT rowid FROM tools_fts WHERE tools_fts MATCH ?) \
+             OR lower(t.name) LIKE ? OR lower(t.path) LIKE ?)"
+                .to_string(),
+        );
+        vals.push(rusqlite::types::Value::Text(e.to_string()));
+        vals.push(rusqlite::types::Value::Text(format!("%{like}%")));
+        vals.push(rusqlite::types::Value::Text(format!("%{like}%")));
+    } else if !like.is_empty() {
+        // 有自由词但拼不出 FTS 表达式（比如只有标点）→ 纯 LIKE
+        conds.push("(lower(t.name) LIKE ? OR lower(t.path) LIKE ?)".to_string());
+        vals.push(rusqlite::types::Value::Text(format!("%{like}%")));
+        vals.push(rusqlite::types::Value::Text(format!("%{like}%")));
+    }
+
+    let mut sql = String::from("SELECT t.kind AS k, count(*) FROM tools t");
+    if !conds.is_empty() {
+        sql.push_str(" WHERE ");
+        sql.push_str(&conds.join(" AND "));
+    }
+    sql.push_str(" GROUP BY t.kind ORDER BY count(*) DESC");
+
+    let mut stmt = conn.prepare(&sql)?;
+    let rows = stmt.query_map(rusqlite::params_from_iter(vals), |r| {
+        Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?))
+    })?;
+    let mut out = Vec::new();
+    for r in rows {
+        out.push(r?);
+    }
+    Ok(out)
+}
+
+/// 一次具体查询：`fts` 与 `like` 互斥（都不给 = 纯过滤列表）。
+fn run_query(
+    conn: &Connection,
+    q: &SearchQuery,
+    fts: Option<&str>,
+    like: Option<&str>,
+    exclude: &std::collections::HashSet<i64>,
+    limit: usize,
+) -> Result<Vec<ToolSummary>> {
+    let mut sql = format!("SELECT {SUMMARY_COLS} FROM tools t");
+    if fts.is_some() {
+        sql.push_str(" JOIN tools_fts ON tools_fts.rowid = t.id");
+    }
+
+    let mut conds: Vec<String> = Vec::new();
+    let mut vals: Vec<rusqlite::types::Value> = Vec::new();
+
+    if let Some(e) = fts {
+        conds.push("tools_fts MATCH ?".to_string());
+        vals.push(rusqlite::types::Value::Text(e.to_string()));
+    }
+    if let Some(pattern) = like {
+        conds.push("(lower(t.name) LIKE ? OR lower(t.path) LIKE ?)".to_string());
+        let p = format!("%{}%", pattern.to_lowercase());
+        vals.push(rusqlite::types::Value::Text(p.clone()));
+        vals.push(rusqlite::types::Value::Text(p));
+    }
+    push_filters(&mut conds, &mut vals, q, true);
     if !exclude.is_empty() {
         let ph = vec!["?"; exclude.len()].join(",");
         conds.push(format!("t.id NOT IN ({ph})"));

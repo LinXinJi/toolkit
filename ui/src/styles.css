@@ -1345,6 +1345,236 @@ button.cite:hover:not(:disabled) {
   margin-top: 2px;
 }
 
+
+/* ── 配置页签 ── */
+.cfglist {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.cfgrow {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 7px 10px;
+  border-radius: var(--r-sm);
+  border: 1px solid transparent;
+  cursor: pointer;
+  font-size: var(--fs-sm);
+  transition: background 120ms ease, border-color 120ms ease;
+}
+.cfgrow:hover {
+  background: var(--bg-2);
+}
+.cfgrow.sel {
+  background: var(--bg-sel);
+  border-color: rgba(110, 168, 254, 0.28);
+}
+.cfgdirty {
+  width: 6px;
+  height: 6px;
+  flex: none;
+  border-radius: 50%;
+  background: var(--ok);
+  box-shadow: 0 0 0 2px rgba(78, 201, 138, 0.16);
+}
+.cfgdirty.missing {
+  background: var(--warn);
+  box-shadow: 0 0 0 2px rgba(231, 176, 75, 0.16);
+}
+.cfgname {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--fg);
+}
+.cfgtag {
+  flex: none;
+  font-family: var(--mono);
+  font-size: var(--fs-micro);
+  color: var(--fg-faint);
+  background: rgba(255, 255, 255, 0.05);
+  border: 1px solid var(--line-soft);
+  border-radius: 999px;
+  padding: 1px 6px;
+}
+.cfgtag.warn {
+  color: var(--warn);
+  border-color: rgba(231, 176, 75, 0.3);
+  background: rgba(231, 176, 75, 0.1);
+}
+.cfgsnap {
+  flex: none;
+  min-width: 18px;
+  text-align: right;
+  font-family: var(--mono);
+  font-size: var(--fs-micro);
+  color: var(--fg-muted);
+  font-variant-numeric: tabular-nums;
+}
+.cfgpath {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 10px;
+  border: 1px solid var(--line);
+  border-radius: var(--r-sm);
+  background: var(--bg-1);
+  color: var(--fg-dim);
+  word-break: break-all;
+}
+.cfgpath button.link {
+  flex: none;
+  margin-left: auto;
+}
+.cfgacts {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.cfgpane {
+  border: 1px solid var(--line);
+  border-radius: var(--r);
+  overflow: hidden;
+  background: #070b10;
+}
+.cfgpane-head {
+  padding: 6px 10px;
+  font-size: var(--fs-xs);
+  color: var(--fg-faint);
+  background: var(--bg-1);
+  border-bottom: 1px solid var(--line-soft);
+}
+.cfgpane-body {
+  margin: 0;
+  max-height: 240px;
+  overflow: auto;
+  padding: 10px 12px;
+  font-size: var(--fs-sm);
+  line-height: 1.65;
+  white-space: pre-wrap;
+  word-break: break-word;
+  color: #c8d4e2;
+}
+.cfgpane-body.diff .add {
+  color: #7fe0ab;
+}
+.cfgpane-body.diff .del {
+  color: #f09a9a;
+}
+.cfgpane-body.diff .hunk {
+  color: var(--accent-2);
+}
+.cfgpane-mask {
+  padding: 8px 10px;
+  font-size: var(--fs-xs);
+  color: var(--warn);
+  background: rgba(231, 176, 75, 0.07);
+  border-top: 1px solid rgba(231, 176, 75, 0.2);
+}
+.snaphead {
+  margin-top: 6px;
+  font-size: var(--fs-xs);
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  color: var(--fg-faint);
+}
+.snapwrap {
+  display: flex;
+  flex-direction: column;
+  border: 1px solid var(--line);
+  border-radius: var(--r);
+  overflow: hidden;
+}
+.snaprow {
+  display: grid;
+  grid-template-columns: 46px 84px 52px 62px 1fr;
+  gap: 8px;
+  align-items: center;
+  padding: 6px 10px;
+  font-size: var(--fs-sm);
+  border-bottom: 1px solid var(--line-soft);
+}
+.snaprow:last-child {
+  border-bottom: none;
+}
+.snaprow:hover {
+  background: var(--bg-2);
+}
+.snapid {
+  font-family: var(--mono);
+  font-size: var(--fs-xs);
+  color: var(--fg-faint);
+}
+.snaptime {
+  font-family: var(--mono);
+  font-size: var(--fs-xs);
+  color: var(--fg-dim);
+}
+.snapreason {
+  font-size: var(--fs-xs);
+  color: var(--fg-faint);
+}
+.snapsize {
+  font-family: var(--mono);
+  font-size: var(--fs-xs);
+  color: var(--fg-faint);
+  text-align: right;
+}
+.snaprow button {
+  justify-self: end;
+  padding: 2px 9px;
+  font-size: var(--fs-xs);
+}
+.candblock {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin-top: 8px;
+  padding-top: 10px;
+  border-top: 1px solid var(--line-soft);
+}
+.candrow {
+  display: grid;
+  grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr) auto auto auto auto;
+  gap: 8px;
+  align-items: center;
+  padding: 6px 8px;
+  border-radius: var(--r-sm);
+  font-size: var(--fs-sm);
+}
+.candrow:hover {
+  background: var(--bg-2);
+}
+.candpath {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--fg);
+}
+.candreason {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: var(--fs-xs);
+  color: var(--fg-faint);
+}
+.candrow button {
+  padding: 2px 9px;
+  font-size: var(--fs-xs);
+}
+.candadd {
+  display: flex;
+  gap: 8px;
+  margin-top: 6px;
+}
+.candadd input {
+  flex: 1;
+  min-width: 0;
+}
+
 /* 尊重系统「减少动效」 */
 @media (prefers-reduced-motion: reduce) {
   *,

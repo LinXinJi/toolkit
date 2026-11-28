@@ -1,1 +1,1 @@
-{"root":["./src/aitab.tsx","./src/app.tsx","./src/doctab.tsx","./src/importpanel.tsx","./src/api.ts","./src/main.tsx"],"version":"5.9.3"}
+{"root":["./src/aitab.tsx","./src/app.tsx","./src/configtab.tsx","./src/doctab.tsx","./src/importpanel.tsx","./src/api.ts","./src/main.tsx"],"version":"5.9.3"}

@@ -370,7 +370,7 @@ D:\Toolkit\toolkit.exe doctor
 | 离线包仓 / U 盘零网络还原 | ✅ 已实现 | M2.6：`pkg import/list` + `restore --offline` |
 | msstore / msi 自动安装 | 未实现 | D 级目前只出人工清单 |
 | GUI 图标 / 扫描进度流 | ✅ 已实现 | M1.5b（图标、`tk://progress`、界面内扫描） |
-| GUI 配置页 / 设置页 | 未实现 | M1.5c |
+| GUI 设置页 | 未实现 | M1.5c 剩这一半（配置页已做） |
 | 冷启动耗时未正式测量 | 未做 | 需 1 万条库上实测（M1.5b 的图标/进度部分已验收） |
 | WindowsApps 目录 | 部分跳过 | 系统权限原因读不到，报"失败 N 个文件"属正常 |
 | 盘符漂移自动重定位 | 未实现 | M2c（`volume_id`/`rel_path` 已入库） |

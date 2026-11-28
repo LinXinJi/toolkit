@@ -402,7 +402,8 @@ optional dependency，构建正常 876ms），但换别的依赖时可能要在
 [text, view==="pending" ? "review:pending" : "", kindFilter ? `kind:${kindFilter}` : ""]
 ```
 配套：
-* 类型计数只在"未按类型筛选"时更新，否则点了类型计数会塌缩成一项
+* 类型计数：**现在是后端 `count_by_kind` 的真值**（见下文「按类型计数」），
+  以前是前端拿 `search(limit=500)` 的返回自己累加，会数少
 * 类型项再点一次取消筛选，侧栏标题右侧提供「清除」
 * 空状态区分场景：说明"当前视图里没有 X 类型"，而不是笼统的"没有匹配"
 
@@ -793,3 +794,37 @@ cd ui; npm run build                     # tsc -b + vite 通过
 2. `.tabs` 改成分段控件（pill）后，`ImportPanel` 的 `.import-head` 里要显式 `flex: none`，否则会被拉满整行。
 
 > 想预览调整效果：`scripts\gui.ps1`（Vite 热更新），改 `ui/src/styles.css` 即时生效。
+
+---
+
+## 按类型计数：为什么显示 1、点进去 142
+
+用户实测反馈：左栏「按类型 → 脚本」显示 **1**，点进去 142 条。
+
+**成因**：前端把 `search(q, 500)` 的返回按 `kind` 累加当计数。而列表按
+`use_score DESC` 排序，脚本类得分普遍低：
+
+```text
+库内真实分布（1823 条示例库）       前 500 条里的分布
+cli      770                     exe      238
+exe      575                     msix     124
+msix     259                     cli       78
+script   142                     shortcut  59
+shortcut  77                     script     1   ← 就这么来的
+```
+
+**修法**：计数必须由数据库算，且要和列表用**同一套过滤**。
+
+* `repo::push_filters()` 从 `run_query` 里抽出来，`search` 与 `count_by_kind` 共用
+  （否则两边的 `review:`/`tag:`/`fav:` 语义会慢慢漂移）
+* `repo::count_by_kind(q)`：`SELECT kind, count(*) ... GROUP BY kind`，`kind:` 过滤要
+  **跳过**（按 kind 分组时不能先用 kind 筛）
+* 文本条件与 `search` 的两轮语义对齐：`FTS 命中 OR LIKE 命中`（`t.id IN (SELECT rowid
+  FROM tools_fts WHERE tools_fts MATCH ?) OR lower(name) LIKE ? ...`）
+* 新增 Tauri 命令 `kind_counts(q)`；前端只在「视图 + 搜索词」变化时刷新计数，
+  不跟 `kindFilter` 走（否则选中一类后其它类会消失）
+* 列表上限 500 → 2000（虚拟滚动无压力），免得"计数 770、列表 500"又是另一种不一致
+
+**回归测试**：`crates/store/tests/m0.rs::count_by_kind_is_not_limited_by_page_size`
+—— 300 个高分 exe + 40 个零分 script，断言前 100 条里 0 个 script、而计数仍是 40，
+并验证文本查询与 `review:` 过滤下计数同样准确。

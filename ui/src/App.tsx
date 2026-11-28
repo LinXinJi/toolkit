@@ -4,6 +4,7 @@ import { listen } from "@tauri-apps/api/event";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 import DocTab from "./DocTab";
 import AiTab from "./AiTab";
+import ConfigTab from "./ConfigTab";
 import ImportPanel from "./ImportPanel";
 import {
   api,
@@ -76,6 +77,9 @@ const KIND_LABEL: Record<Kind, string> = {
   plugin: "其它",
 };
 
+/** 列表一次最多取多少行：按类型计数是精确值，这里给足，避免"点进去少一截" */
+const LIST_LIMIT = 2000;
+
 /** 图标缓存：id → blob URL（null 表示确认没有图标，避免反复请求） */
 const iconCache = new Map<number, string | null>();
 
@@ -128,15 +132,15 @@ export default function App() {
   const [query, setQuery] = useState("");
   const [view, setView] = useState<View>("confirmed");
   const [kindFilter, setKindFilter] = useState<Kind | null>(null);
-  /** 类型计数只在"未按类型筛选"时更新，避免点了类型后计数塌缩成一项 */
+  /** 「按类型」计数：由后端 GROUP BY 得出（精确，不受分页影响） */
   const [kindCounts, setKindCounts] = useState<{ k: Kind; n: number }[]>([]);
   const [hits, setHits] = useState<ToolSummary[]>([]);
   const [selected, setSelected] = useState<number | null>(null);
   const [detail, setDetail] = useState<Tool | null>(null);
   const [notice, setNotice] = useState("");
   const [launchInfo, setLaunchInfo] = useState<LaunchReport | null>(null);
-  /** 详情区页签：详情 / 文档 / AI */
-  const [detailTab, setDetailTab] = useState<"info" | "docs" | "ai">("info");
+  /** 详情区页签：详情 / 配置 / 文档 / AI */
+  const [detailTab, setDetailTab] = useState<"info" | "config" | "docs" | "ai">("info");
   /** 从 AI 引用跳转到某个文档时用 */
   const [focusDocId, setFocusDocId] = useState<number | null>(null);
   const [stages, setStages] = useState<Progress[]>([]);
@@ -259,19 +263,12 @@ export default function App() {
     let cancelled = false;
     const timer = window.setTimeout(async () => {
       try {
-        const data = await api.search(buildQuery(query, view, kindFilter), 500, 0);
+        const data = await api.search(buildQuery(query, view, kindFilter), LIST_LIMIT, 0);
         if (!cancelled) {
           setHits(data);
           setSelected((prev) =>
             prev && data.some((h) => h.id === prev) ? prev : data.length ? data[0].id : null,
           );
-          if (!kindFilter) {
-            const counts = new Map<Kind, number>();
-            for (const h of data) counts.set(h.kind, (counts.get(h.kind) ?? 0) + 1);
-            setKindCounts(
-              KIND_ORDER.filter((k) => counts.has(k)).map((k) => ({ k, n: counts.get(k)! })),
-            );
-          }
         }
       } catch (e) {
         if (!cancelled) setNotice(`检索失败：${String(e)}`);
@@ -282,6 +279,27 @@ export default function App() {
       window.clearTimeout(timer);
     };
   }, [query, view, kindFilter, reloadKey]);
+
+  // 「按类型」计数：后端 GROUP BY 算，**和列表分页无关**。
+  // 只跟「视图 + 搜索词」走，不跟 kindFilter 走（否则选中某类后其它类会消失）。
+  useEffect(() => {
+    let cancelled = false;
+    const timer = window.setTimeout(async () => {
+      try {
+        const rows = await api.kindCounts(buildQuery(query, view, null));
+        if (cancelled) return;
+        const m = new Map<Kind, number>();
+        for (const r of rows) m.set(r.kind, r.n);
+        setKindCounts(KIND_ORDER.filter((k) => (m.get(k) ?? 0) > 0).map((k) => ({ k, n: m.get(k)! })));
+      } catch {
+        // 计数失败不该打断检索：面板保持上一次的数字即可
+      }
+    }, 160);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [query, view, reloadKey]);
 
   useEffect(() => {
     if (selected == null) {
@@ -773,13 +791,22 @@ export default function App() {
               </div>
 
               <div className="tabs">
-                {(["info", "docs", "ai"] as const).map((t) => (
+                {(["info", "config", "docs", "ai"] as const).map((t) => (
                   <div
                     key={t}
                     className={`tab ${detailTab === t ? "active" : ""}`}
                     onClick={() => setDetailTab(t)}
+                    title={
+                      t === "config"
+                        ? "登记配置文件、拍快照、看 diff、还原"
+                        : t === "docs"
+                          ? "README/手册索引与正文预览"
+                          : t === "ai"
+                            ? "AI 描述建议与文档问答"
+                            : undefined
+                    }
                   >
-                    {t === "info" ? "详情" : t === "docs" ? "文档" : "AI"}
+                    {t === "info" ? "详情" : t === "config" ? "配置" : t === "docs" ? "文档" : "AI"}
                   </div>
                 ))}
               </div>
@@ -841,6 +868,8 @@ export default function App() {
                   </div>
                 </>
               )}
+
+              {detailTab === "config" && detail.id != null && <ConfigTab toolId={detail.id} />}
 
               {detailTab === "docs" && detail.id != null && (
                 <DocTab toolId={detail.id} focusDocId={focusDocId} />

@@ -343,6 +343,12 @@ impl Store {
         repo::search(&conn, q)
     }
 
+    /// 按类型计数（视图/搜索条件相同，但不受 limit 影响）
+    pub fn count_by_kind(&self, q: &SearchQuery) -> Result<Vec<(String, i64)>> {
+        let conn = self.readers.get()?;
+        repo::count_by_kind(&conn, q)
+    }
+
     pub fn get(&self, id: i64) -> Result<Option<Tool>> {
         let conn = self.readers.get()?;
         repo::get_tool(&conn, id)

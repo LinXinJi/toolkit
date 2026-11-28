@@ -93,6 +93,27 @@ fn emit_progress_added(
 // ── 环境信息 ─────────────────────────────────────────────────────────────
 
 #[derive(Serialize)]
+struct KindCount {
+    kind: String,
+    n: i64,
+}
+
+/// 左栏「按类型」的计数：走 SQL GROUP BY，**不受列表分页影响**。
+///
+/// 以前前端拿 `search(limit=500)` 的返回按 kind 累加，脚本类因为 use_score 低
+/// 挤不进前 500，于是显示 1 条、点进去 142 条。计数必须由后端算。
+#[tauri::command]
+fn kind_counts(app: State<App>, q: String) -> R<Vec<KindCount>> {
+    let mut query = query::parse(&q);
+    query.limit = 1; // 计数用不到行，限制一下纯粹防手滑
+    let rows = app.store.count_by_kind(&query).map_err(err)?;
+    Ok(rows
+        .into_iter()
+        .map(|(kind, n)| KindCount { kind, n })
+        .collect())
+}
+
+#[derive(Serialize)]
 struct Counts {
     confirmed: i64,
     pending: i64,
@@ -691,6 +712,296 @@ fn cancel_scan(app: State<App>) -> R<bool> {
     }
 }
 
+// ── 配置文件管理（docs/04 §5）──────────────────────────────────────────
+//
+// 铁律不变：配置里常含密钥，所以 **登记是你点名的结果**，扫描不会自动加；
+// 预览默认掩码，看明文必须显式点一次（`config_preview(..., raw=true)`）。
+
+#[derive(Serialize)]
+struct ConfigRow {
+    id: i64,
+    path: String,
+    kind: String,
+    fmt: Option<String>,
+    label: Option<String>,
+    sensitive: bool,
+    exists: bool,
+    size_bytes: Option<i64>,
+    mtime: Option<i64>,
+    sha256: Option<String>,
+    /// 已存快照数
+    snapshots: usize,
+    added_at: i64,
+    /// 相对程序目录/用户目录的展示名（前端用来做主标签，路径放副标题）
+    name: String,
+}
+
+#[derive(Serialize)]
+struct CandidateRow {
+    path: String,
+    kind: String,
+    reason: String,
+    sensitive: bool,
+    exists: bool,
+    /// 已经登记过（前端置灰，不重复显示"登记"按钮）
+    registered: bool,
+}
+
+#[derive(Serialize)]
+struct SnapshotRow {
+    id: i64,
+    taken_at: i64,
+    reason: String,
+    bytes: Option<i64>,
+    note: Option<String>,
+}
+
+#[derive(Serialize)]
+struct ConfigPreview {
+    path: String,
+    /// 掩码后的正文（默认显示这个）
+    masked: String,
+    /// 原文（仅当调用方显式要明文时填充，否则 None）
+    raw: Option<String>,
+    sensitive: bool,
+    is_dir: bool,
+}
+
+fn file_name_of(p: &str) -> String {
+    std::path::Path::new(p)
+        .file_name()
+        .map(|s| s.to_string_lossy().to_string())
+        .unwrap_or_else(|| p.to_string())
+}
+
+fn config_row(store: &Store, cfg: toolkit_core::ConfigFile) -> R<ConfigRow> {
+    let id = cfg.id.unwrap_or(0);
+    let snapshots = store.list_snapshots(id).map_err(err)?.len();
+    Ok(ConfigRow {
+        id,
+        path: cfg.path.clone(),
+        kind: cfg.kind.as_str().to_string(),
+        fmt: cfg.fmt.clone(),
+        label: cfg.label.clone(),
+        sensitive: cfg.sensitive,
+        exists: cfg.exists,
+        size_bytes: cfg.size_bytes,
+        mtime: cfg.mtime,
+        sha256: cfg.sha256.clone(),
+        snapshots,
+        added_at: cfg.added_at,
+        name: cfg.label.clone().unwrap_or_else(|| file_name_of(&cfg.path)),
+    })
+}
+
+fn snapshot_rows(store: &Store, config_id: i64) -> R<Vec<SnapshotRow>> {
+    Ok(store
+        .list_snapshots(config_id)
+        .map_err(err)?
+        .into_iter()
+        .map(|s| SnapshotRow {
+            id: s.id.unwrap_or(0),
+            taken_at: s.taken_at,
+            reason: s.reason.as_str().to_string(),
+            bytes: s.bytes,
+            note: s.note.clone(),
+        })
+        .collect())
+}
+
+/// 某个工具已登记的配置（含快照数）
+#[tauri::command]
+fn tool_configs(app: State<App>, tool_id: i64) -> R<Vec<ConfigRow>> {
+    let list = app.store.list_configs(tool_id).map_err(err)?;
+    list.into_iter().map(|c| config_row(&app.store, c)).collect()
+}
+
+/// 候选探测：同目录配置文件 + 用户目录约定位置（只读，不写库）
+#[tauri::command]
+fn config_candidates(app: State<App>, tool_id: i64) -> R<Vec<CandidateRow>> {
+    let tool = app
+        .store
+        .get(tool_id)
+        .map_err(err)?
+        .ok_or_else(|| format!("工具 #{tool_id} 不存在"))?;
+    let registered: std::collections::HashSet<String> = app
+        .store
+        .list_configs(tool_id)
+        .map_err(err)?
+        .into_iter()
+        .map(|c| c.path_key)
+        .collect();
+    Ok(toolkit_config::candidates(&tool)
+        .into_iter()
+        .map(|c| {
+            let key = toolkit_core::path_key(&c.path);
+            CandidateRow {
+                path: c.path.display().to_string(),
+                kind: if c.kind == toolkit_core::ConfigKind::Dir {
+                    "dir".to_string()
+                } else {
+                    "file".to_string()
+                },
+                reason: c.reason,
+                sensitive: c.sensitive,
+                exists: c.path.exists(),
+                registered: registered.contains(&key),
+            }
+        })
+        .collect())
+}
+
+/// 登记一个配置 + 立即拍首张快照（与 CLI 向导"第 6 步"的行为一致）
+#[tauri::command]
+fn config_register(
+    app: State<App>,
+    tool_id: i64,
+    path: String,
+    label: Option<String>,
+) -> R<ConfigRow> {
+    let cleaned = toolkit_platform::paths::clean_input_path(&path);
+    if cleaned.as_os_str().is_empty() {
+        return Err("路径不能为空".to_string());
+    }
+    if !cleaned.exists() {
+        return Err(format!("路径不存在：{}", cleaned.display()));
+    }
+    let pkey = toolkit_core::path_key(&cleaned);
+    if let Some(dup) = app
+        .store
+        .list_configs(tool_id)
+        .map_err(err)?
+        .into_iter()
+        .find(|c| c.path_key == pkey)
+    {
+        return Err(format!("这个路径已经登记过了（配置 #{}）", dup.id.unwrap_or(0)));
+    }
+
+    let mut cfg = toolkit_core::ConfigFile::new(tool_id, &cleaned, toolkit_platform::now_ms());
+    toolkit_config::sniff_sensitive(&mut cfg);
+    if let Some(l) = label.map(|s| s.trim().to_string()).filter(|s| !s.is_empty()) {
+        cfg.label = Some(l);
+    }
+    let id = app.store.add_config(cfg.clone()).map_err(err)?;
+    cfg.id = Some(id);
+    // 首拍失败不该让"登记"整个失败：文件可能刚被占用
+    let _ = toolkit_config::take_snapshot(
+        &app.store,
+        &cfg,
+        toolkit_core::SnapshotReason::Manual,
+        Some("登记时首拍"),
+    );
+    config_row(&app.store, cfg)
+}
+
+/// 预览正文：默认掩码；`raw=true` 才返回明文（前端必须先让用户确认）
+#[tauri::command]
+fn config_preview(app: State<App>, config_id: i64, raw: bool) -> R<ConfigPreview> {
+    let cfg = app
+        .store
+        .get_config(config_id)
+        .map_err(err)?
+        .ok_or_else(|| format!("配置 #{config_id} 不存在"))?;
+    let masked = toolkit_config::preview(&cfg).map_err(err)?;
+    let plain = if raw {
+        Some(toolkit_config::preview_raw(&cfg).map_err(err)?)
+    } else {
+        None
+    };
+    Ok(ConfigPreview {
+        path: cfg.path.clone(),
+        masked,
+        raw: plain,
+        sensitive: cfg.sensitive,
+        is_dir: cfg.kind == toolkit_core::ConfigKind::Dir,
+    })
+}
+
+/// 拍一张快照
+#[tauri::command]
+fn config_snapshot(app: State<App>, config_id: i64, note: Option<String>) -> R<Vec<SnapshotRow>> {
+    let cfg = app
+        .store
+        .get_config(config_id)
+        .map_err(err)?
+        .ok_or_else(|| format!("配置 #{config_id} 不存在"))?;
+    toolkit_config::take_snapshot(
+        &app.store,
+        &cfg,
+        toolkit_core::SnapshotReason::Manual,
+        note.as_deref().filter(|s| !s.trim().is_empty()),
+    )
+    .map_err(err)?;
+    snapshot_rows(&app.store, config_id)
+}
+
+#[tauri::command]
+fn config_snapshots(app: State<App>, config_id: i64) -> R<Vec<SnapshotRow>> {
+    snapshot_rows(&app.store, config_id)
+}
+
+/// 最近快照 → 当前状态的 diff（和 CLI `config diff <id>` 同一实现）
+#[tauri::command]
+fn config_diff(app: State<App>, config_id: i64) -> R<String> {
+    let cfg = app
+        .store
+        .get_config(config_id)
+        .map_err(err)?
+        .ok_or_else(|| format!("配置 #{config_id} 不存在"))?;
+    let text = toolkit_config::diff(&app.store, &cfg, None, None).map_err(err)?;
+    // 面板只有 430px 宽，diff 太长会卡；截断并说明
+    const MAX: usize = 400;
+    let lines: Vec<&str> = text.lines().collect();
+    if lines.len() > MAX {
+        Ok(format!(
+            "{}\n…（共 {} 行，只显示前 {MAX} 行）",
+            lines[..MAX].join("\n"),
+            lines.len()
+        ))
+    } else {
+        Ok(text)
+    }
+}
+
+/// 还原到某个快照（内部会先给当前状态兜底快照）
+#[tauri::command]
+fn config_restore(app: State<App>, config_id: i64, snapshot_id: i64) -> R<String> {
+    let cfg = app
+        .store
+        .get_config(config_id)
+        .map_err(err)?
+        .ok_or_else(|| format!("配置 #{config_id} 不存在"))?;
+    let rep = toolkit_config::restore(&app.store, &cfg, snapshot_id).map_err(err)?;
+    Ok(format!(
+        "已还原 {} 个文件；还原前的状态存在快照 #{}{}",
+        rep.files_written,
+        rep.safety_snapshot.unwrap_or(0),
+        if rep.note.is_empty() {
+            String::new()
+        } else {
+            format!("（{}）", rep.note)
+        }
+    ))
+}
+
+/// 用系统默认程序打开（目录用资源管理器）
+#[tauri::command]
+fn config_open(app: State<App>, config_id: i64) -> R<()> {
+    let cfg = app
+        .store
+        .get_config(config_id)
+        .map_err(err)?
+        .ok_or_else(|| format!("配置 #{config_id} 不存在"))?;
+    if !std::path::Path::new(&cfg.path).exists() {
+        return Err(format!("路径不存在：{}", cfg.path));
+    }
+    std::process::Command::new("cmd")
+        .args(["/c", "start", "", &cfg.path])
+        .spawn()
+        .map_err(|e| format!("打开失败: {e}"))?;
+    Ok(())
+}
+
 // ── 文档（M3b）────────────────────────────────────────────────────────────
 
 #[derive(Serialize)]
@@ -935,6 +1246,7 @@ fn main() {
         .invoke_handler(tauri::generate_handler![
             env_info,
             search,
+            kind_counts,
             pending,
             tool_detail,
             icon_for,
@@ -949,6 +1261,15 @@ fn main() {
             start_discover,
             start_scan,
             cancel_scan,
+            tool_configs,
+            config_candidates,
+            config_register,
+            config_preview,
+            config_snapshot,
+            config_snapshots,
+            config_diff,
+            config_restore,
+            config_open,
             tool_docs,
             doc_text,
             doc_open,
