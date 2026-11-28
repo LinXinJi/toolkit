@@ -35,6 +35,21 @@ const VIEW_LABEL: Record<View, string> = {
   fav: "星标",
 };
 
+/** 视图行首的图标（纯字形，不引图标库） */
+const VIEW_GLYPH: Record<View, string> = {
+  confirmed: "✓",
+  pending: "◔",
+  rejected: "⊘",
+  fav: "★",
+};
+
+/** 状态栏里只显示路径末两段，完整路径放 title */
+function shortPath(p: string): string {
+  const parts = p.split(/[\\/]+/).filter(Boolean);
+  if (parts.length <= 2) return p;
+  return `…\\${parts.slice(-2).join("\\")}`;
+}
+
 /** 组装后端查询串：视图 → review:/fav:，类型 → kind: */
 function buildQuery(text: string, view: View, kindFilter: Kind | null): string {
   const parts = [text.trim()];
@@ -575,61 +590,67 @@ export default function App() {
 
       <div className="main">
         <div className="facets">
-          <div className="facet-title">视图</div>
-          {(["confirmed", "pending", "rejected", "fav"] as View[]).map((v) => {
-            const count =
-              v === "confirmed"
-                ? env?.counts.confirmed
-                : v === "pending"
-                  ? env?.counts.pending
-                  : v === "rejected"
-                    ? env?.counts.rejected
-                    : undefined;
-            return (
-              <div
-                key={v}
-                className={`facet ${view === v ? "active" : ""}`}
-                onClick={() => setView(v)}
-                title={
-                  v === "confirmed"
-                    ? "你确认过的正式数据"
-                    : v === "pending"
-                      ? "扫描/AI 产生、尚未确认的草稿"
-                      : v === "rejected"
-                        ? "你明确拒绝的（保留为墓碑，重扫不会再冒出来）"
-                        : "已收录里加了星的"
-                }
-              >
-                <span>{VIEW_LABEL[v]}</span>
-                <span className="n">{count ?? ""}</span>
-              </div>
-            );
-          })}
-
-          <div className="facet-title">
-            按类型
-            {kindFilter && (
-              <span
-                className="clear"
-                onClick={() => setKindFilter(null)}
-                title="清除类型筛选"
-              >
-                清除
-              </span>
-            )}
+          <div className="facet-group">
+            <div className="facet-title">视图</div>
+            {(["confirmed", "pending", "rejected", "fav"] as View[]).map((v) => {
+              const count =
+                v === "confirmed"
+                  ? env?.counts.confirmed
+                  : v === "pending"
+                    ? env?.counts.pending
+                    : v === "rejected"
+                      ? env?.counts.rejected
+                      : undefined;
+              return (
+                <div
+                  key={v}
+                  className={`facet ${view === v ? "active" : ""}`}
+                  onClick={() => setView(v)}
+                  title={
+                    v === "confirmed"
+                      ? "你确认过的正式数据"
+                      : v === "pending"
+                        ? "扫描/AI 产生、尚未确认的草稿"
+                        : v === "rejected"
+                          ? "你明确拒绝的（保留为墓碑，重扫不会再冒出来）"
+                          : "已收录里加了星的"
+                  }
+                >
+                  <span className="facet-ico">{VIEW_GLYPH[v]}</span>
+                  <span className="facet-label">{VIEW_LABEL[v]}</span>
+                  {count != null && count > 0 && <span className="n">{count}</span>}
+                </div>
+              );
+            })}
           </div>
-          {kindCounts.length === 0 && <div className="facet-empty">（当前视图没有类型）</div>}
-          {kindCounts.map(({ k, n }) => (
-            <div
-              key={k}
-              className={`facet ${kindFilter === k ? "active" : ""}`}
-              onClick={() => setKindFilter(kindFilter === k ? null : k)}
-              title={`只显示「${KIND_LABEL[k]}」，再点一次取消`}
-            >
-              <span>{KIND_LABEL[k]}</span>
-              <span className="n">{n}</span>
+
+          <div className="facet-group">
+            <div className="facet-title">
+              按类型
+              {kindFilter && (
+                <span
+                  className="clear"
+                  onClick={() => setKindFilter(null)}
+                  title="清除类型筛选"
+                >
+                  清除
+                </span>
+              )}
             </div>
-          ))}
+            {kindCounts.length === 0 && <div className="facet-empty">（当前视图没有类型）</div>}
+            {kindCounts.map(({ k, n }) => (
+              <div
+                key={k}
+                className={`facet kind ${kindFilter === k ? "active" : ""}`}
+                onClick={() => setKindFilter(kindFilter === k ? null : k)}
+                title={`只显示「${KIND_LABEL[k]}」，再点一次取消`}
+              >
+                <span className={`facet-dot k-${k}`} />
+                <span className="facet-label">{KIND_LABEL[k]}</span>
+                <span className="n">{n}</span>
+              </div>
+            ))}
+          </div>
         </div>
 
         <div className="list" ref={listRef}>
@@ -847,23 +868,40 @@ export default function App() {
 
 
       <div className="statusbar">
-        <span className={notice ? "warn" : ""}>{statusLine}</span>
+        <div className={`status-msg ${notice ? "warn" : ""}`} title={statusLine}>
+          <span className="status-dot" />
+          <span className="status-text">{statusLine}</span>
+        </div>
         {env && (
-          <>
-            <span>
-              数据目录 <span className="mono">{env.data_dir}</span>
+          <div className="status-meta">
+            <span className="si" title={`数据目录：${env.data_dir}`}>
+              <span className="si-k">数据</span>
+              <span className="mono">{shortPath(env.data_dir)}</span>
             </span>
-            <span>
-              模式 {env.mode}（{env.reason}）
+            <span className="si" title={`判定原因：${env.reason}`}>
+              <span className="si-k">模式</span>
+              <span className="si-v">{env.mode}</span>
             </span>
-            <span>图标 {env.icons}</span>
+            <span className="si" title="已缓存的图标文件数">
+              <span className="si-k">图标</span>
+              <span className="si-v">{env.icons}</span>
+            </span>
             {eventsReady !== null && (
-              <span className={eventsReady ? "" : "err"}>
-                事件通道 {eventsReady ? "✓" : "✗"}
+              <span
+                className={`si ${eventsReady ? "ok" : "bad"}`}
+                title={eventsReady ? "进度事件通道正常" : "事件通道被拒：检查 capabilities"}
+              >
+                <i className="dot" />
+                <span className="si-v">{eventsReady ? "事件正常" : "事件断开"}</span>
               </span>
             )}
-            {env.warnings.length > 0 && <span className="err">告警 {env.warnings.length}</span>}
-          </>
+            {env.warnings.length > 0 && (
+              <span className="si bad" title={env.warnings.join("\n")}>
+                <i className="dot" />
+                <span className="si-v">告警 {env.warnings.length}</span>
+              </span>
+            )}
+          </div>
         )}
       </div>
     </div>

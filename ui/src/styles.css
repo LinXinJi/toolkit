@@ -317,51 +317,27 @@ textarea::placeholder {
   background: var(--bg);
 }
 
-/* 左：视图/类型 */
+/* 左：视图 / 按类型（两段导航，两组用不同选中样式区分维度） */
 .facets {
   border-right: 1px solid var(--line);
   background: var(--bg-panel);
-  padding: 10px 8px;
+  padding: 12px 10px 16px;
   overflow: auto;
 }
-.facet {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  padding: 6px 10px;
-  border-radius: var(--r-sm);
-  cursor: pointer;
-  color: var(--fg-dim);
-  font-size: var(--fs);
-  transition: background 120ms ease, color 120ms ease;
-}
-.facet:hover {
-  background: var(--bg-2);
-  color: var(--fg);
-}
-.facet.active {
-  background: var(--bg-sel);
-  color: var(--fg);
-  font-weight: 600;
-  box-shadow: inset 2px 0 0 var(--accent);
-}
-.facet .n {
-  font-variant-numeric: tabular-nums;
-  color: var(--fg-faint);
-  font-size: var(--fs-xs);
-}
-.facet.active .n {
-  color: var(--accent-2);
+.facet-group + .facet-group {
+  margin-top: 14px;
+  padding-top: 12px;
+  border-top: 1px solid var(--line-soft);
 }
 .facet-title {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: 14px 10px 5px;
+  gap: 8px;
+  padding: 0 8px 7px;
   font-size: var(--fs-xs);
-  font-weight: 600;
-  letter-spacing: 0.12em;
+  font-weight: 700;
+  letter-spacing: 0.14em;
   text-transform: uppercase;
   color: var(--fg-faint);
 }
@@ -376,10 +352,119 @@ textarea::placeholder {
 .facet-title .clear:hover {
   text-decoration: underline;
 }
+
+.facet {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  height: 30px;
+  padding: 0 9px;
+  margin-bottom: 2px;
+  border-radius: 7px;
+  cursor: pointer;
+  color: var(--fg-dim);
+  font-size: var(--fs);
+  transition: background 120ms ease, color 120ms ease, box-shadow 120ms ease;
+}
+.facet:hover {
+  background: var(--bg-2);
+  color: var(--fg);
+}
+/* 视图：当前维度 → 强调色左缘 + 淡蓝底 */
+.facet.active {
+  color: var(--fg);
+  font-weight: 600;
+  background: linear-gradient(90deg, rgba(110, 168, 254, 0.17), rgba(110, 168, 254, 0.05));
+  box-shadow: inset 2px 0 0 var(--accent);
+}
+.facet-ico {
+  flex: none;
+  width: 16px;
+  text-align: center;
+  font-size: 12px;
+  color: var(--fg-faint);
+  transition: color 120ms ease;
+}
+.facet.active .facet-ico {
+  color: var(--accent);
+}
+.facet:hover .facet-ico {
+  color: var(--fg-dim);
+}
+.facet-label {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+/* 计数：等宽小胶囊，避免数字跳动时宽度变化 */
+.facet .n {
+  flex: none;
+  min-width: 22px;
+  padding: 0 6px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.05);
+  color: var(--fg-faint);
+  font-family: var(--mono);
+  font-size: var(--fs-micro);
+  line-height: 16px;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+.facet.active .n {
+  background: rgba(110, 168, 254, 0.22);
+  color: var(--accent-2);
+}
+
+/* 按类型：另一个维度，用「彩色圆点 + 填充底」表示，不用左缘，免得和视图混淆 */
+.facet.kind .facet-dot {
+  flex: none;
+  width: 7px;
+  height: 7px;
+  margin: 0 4.5px;
+  border-radius: 50%;
+  background: var(--fg-muted);
+  box-shadow: 0 0 0 3px transparent;
+  transition: box-shadow 140ms ease;
+}
+.facet.kind.active {
+  font-weight: 600;
+  background: rgba(255, 255, 255, 0.06);
+  box-shadow: none;
+  color: var(--fg);
+}
+.facet.kind.active .facet-dot {
+  box-shadow: 0 0 0 3px rgba(255, 255, 255, 0.08);
+}
+/* 类型色（与列表行里的胶囊同色系） */
+.facet-dot.k-exe {
+  background: #cbd5e1;
+}
+.facet-dot.k-cli {
+  background: #6ea8fe;
+}
+.facet-dot.k-script {
+  background: #4ec98a;
+}
+.facet-dot.k-shortcut {
+  background: #e7b04b;
+}
+.facet-dot.k-msix {
+  background: #a78bfa;
+}
+.facet-dot.k-url {
+  background: #4ecdd6;
+}
+.facet-dot.k-plugin {
+  background: #94a3b8;
+}
+
 .facet-empty {
   color: var(--fg-faint);
   font-size: var(--fs-xs);
-  padding: 2px 10px 6px;
+  padding: 2px 9px 6px;
+  line-height: 1.6;
 }
 
 /* 中：列表 */
@@ -770,38 +855,101 @@ button.link:hover:not(:disabled) {
   color: #7fe0ab;
 }
 
-/* ── 底部状态条 ── */
+/* ── 底部状态条：左「消息」+ 右「环境元信息」，中间用竖线分栏 ── */
 .statusbar {
   display: flex;
   align-items: center;
-  gap: 12px;
-  padding: 5px 14px;
+  gap: 14px;
+  height: 28px;
+  padding: 0 14px;
+  background: linear-gradient(180deg, var(--bg-panel), #0b0f15);
+  border-top: 1px solid var(--line);
   color: var(--fg-faint);
   font-size: var(--fs-xs);
-  background: var(--bg-panel);
-  border-top: 1px solid var(--line);
   white-space: nowrap;
   overflow: hidden;
 }
-.statusbar > span + span::before {
-  content: "·";
-  margin-right: 12px;
-  color: #4a586a;
-}
-.statusbar > span:first-child {
+.status-msg {
+  display: flex;
+  align-items: center;
+  gap: 8px;
   flex: 1;
   min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
+  color: var(--fg-dim);
 }
-.statusbar .warn {
+.status-msg .status-dot {
+  flex: none;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--accent);
+  box-shadow: 0 0 0 3px rgba(110, 168, 254, 0.14);
+}
+.status-msg.warn {
   color: var(--warn);
 }
-.statusbar .err {
+.status-msg.warn .status-dot {
+  background: var(--warn);
+  box-shadow: 0 0 0 3px rgba(231, 176, 75, 0.16);
+}
+.status-text {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.status-meta {
+  display: flex;
+  align-items: center;
+  flex: none;
+}
+.si {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  height: 14px;
+  padding: 0 10px;
+  border-left: 1px solid var(--line);
+  color: var(--fg-faint);
+}
+.si:first-child {
+  border-left: none;
+  padding-left: 0;
+}
+.si:last-child {
+  padding-right: 0;
+}
+.si-k {
+  color: var(--fg-muted);
+}
+.si-v {
+  color: var(--fg-dim);
+}
+.si .mono {
+  font-size: var(--fs-xs);
+  color: var(--fg-dim);
+}
+.si .dot {
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: var(--fg-muted);
+}
+.si.ok .dot {
+  background: var(--ok);
+  box-shadow: 0 0 0 2px rgba(78, 201, 138, 0.16);
+}
+.si.ok .si-v {
+  color: var(--ok);
+}
+.si.bad {
   color: var(--err);
 }
-.statusbar .mono {
-  font-size: var(--fs-xs);
+.si.bad .dot {
+  background: var(--err);
+  box-shadow: 0 0 0 2px rgba(239, 111, 111, 0.16);
+}
+.si.bad .si-v {
+  color: var(--err);
 }
 
 /* ── 页签（分段控件）── */
