@@ -1656,7 +1656,23 @@ fn ai_describe(
             .into_iter()
             .find(|d| d.kind == "readme" || d.kind == "manual")
             .and_then(|d| store.read_doc_text(d.id));
-        let draft = toolkit_ai::tasks::describe(store, &cfg, t, excerpt.as_deref())?;
+        // 证据：--help 最权威，其次 README；安装来源与同目录清单做补充
+        let help = store.list_docs(t.id, 50)?.into_iter()
+            .find(|d| d.kind == "help")
+            .and_then(|d| store.read_doc_text(d.id));
+        let source = store.list_sources(t.id.unwrap_or(0)).ok().and_then(|v| {
+            v.into_iter().next().map(|s| match s.reference {
+                Some(r) if !r.is_empty() => format!("{}:{}", s.channel, r),
+                _ => s.channel,
+            })
+        });
+        let ev = toolkit_ai::tasks::Evidence {
+            source: source.as_deref(),
+            dir_listing: None,
+            readme: excerpt.as_deref(),
+            help: help.as_deref(),
+        };
+        let draft = toolkit_ai::tasks::describe(store, &cfg, t, &ev, false)?;
         let flag = if draft.degraded {
             "（降级：模型输出非 JSON）"
         } else {

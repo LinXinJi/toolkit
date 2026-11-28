@@ -145,20 +145,26 @@ struct Usage {
 }
 
 /// 一次对话。命中缓存则完全不发网络请求。
+///
+/// `force=true` 时跳过缓存读取（但结果仍写回缓存）——用于界面上的「重新生成」：
+/// 同样的输入命中缓存会给出**一模一样的文本**，用户会以为"再点一次没反应"。
 pub fn chat(
     store: &Store,
     cfg: &AiConfig,
     task: &str,
     system: &str,
     user: &str,
+    force: bool,
 ) -> AiResult<ChatReply> {
     let key = cache_key(&cfg.model, task, system, user);
-    if let Some(hit) = store.ai_cache_get(&key)? {
-        return Ok(ChatReply {
-            text: hit,
-            cached: true,
-            ..Default::default()
-        });
+    if !force {
+        if let Some(hit) = store.ai_cache_get(&key)? {
+            return Ok(ChatReply {
+                text: hit,
+                cached: true,
+                ..Default::default()
+            });
+        }
     }
 
     if !cfg.configured() {
@@ -418,6 +424,41 @@ mod tests {
     }
 
     #[test]
+    fn force_skips_cache_read() {
+        // 「重新生成」必须真的再问一次：force=true 时不能命中缓存
+        let dir = tempfile::tempdir().unwrap();
+        let data = toolkit_platform::portable::DataDir {
+            root: dir.path().to_path_buf(),
+            mode: toolkit_platform::portable::Mode::Overridden,
+            reason: "test".into(),
+        };
+        let store = toolkit_store::Store::open(&data).unwrap();
+        store
+            .ai_cache_put(
+                cache_key("m", "describe", "sys", "u"),
+                "describe".into(),
+                "m".into(),
+                "cached-text".into(),
+                1,
+                1,
+            )
+            .unwrap();
+        let cfg = AiConfig {
+            base_url: "http://127.0.0.1:1".into(),
+            model: "m".into(),
+            api_key: None,
+            daily_token_budget: 1000,
+        };
+        // 不 force：命中缓存，不需要网络
+        let hit = chat(&store, &cfg, "describe", "sys", "u", false).unwrap();
+        assert!(hit.cached);
+        assert_eq!(hit.text, "cached-text");
+        // force：跳过缓存 → 未配置 key 时直接报 NotConfigured（而不是返回缓存）
+        let err = chat(&store, &cfg, "describe", "sys", "u", true).unwrap_err();
+        assert!(matches!(err, Error::NotConfigured), "{err:?}");
+    }
+
+    #[test]
     fn cache_key_is_stable_and_input_sensitive() {
         let a = cache_key("deepseek-chat", "describe", "sys", "user1");
         let b = cache_key("deepseek-chat", "describe", "sys", "user1");
@@ -451,7 +492,7 @@ mod tests {
             )
             .unwrap();
 
-        let rep = chat(&store, &cfg, "describe", "sys", "same-input").unwrap();
+        let rep = chat(&store, &cfg, "describe", "sys", "same-input", false).unwrap();
         assert!(rep.cached);
         assert_eq!(rep.text, "缓存的答案");
     }
@@ -462,7 +503,7 @@ mod tests {
         let store = open_store(&tmp.path().join("data"));
         let cfg = load_config(&store).unwrap();
         assert!(!cfg.configured());
-        let err = chat(&store, &cfg, "t", "s", "u").unwrap_err();
+        let err = chat(&store, &cfg, "t", "s", "u", false).unwrap_err();
         assert!(matches!(err, Error::NotConfigured), "{err}");
     }
 
@@ -479,7 +520,7 @@ mod tests {
             api_key: Some("k".to_string()),
             daily_token_budget: 1000,
         };
-        let err = chat(&store, &cfg, "t", "s", "u").unwrap_err();
+        let err = chat(&store, &cfg, "t", "s", "u", false).unwrap_err();
         assert!(matches!(err, Error::BudgetExceeded { .. }), "{err}");
     }
 

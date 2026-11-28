@@ -37,11 +37,11 @@ export default function AiTab({
     setNotice("");
   }, [toolId]);
 
-  const genDesc = async () => {
+  const genDesc = async (refresh = false) => {
     setBusy("desc");
     setNotice("");
     try {
-      const d = await api.aiDescribe(toolId);
+      const d = await api.aiDescribe(toolId, refresh);
       setDraft(d);
       setEditShort(d.desc);
       setEditLong(d.desc_long ?? "");
@@ -117,9 +117,21 @@ export default function AiTab({
           当前描述：{currentDesc ?? "（无）"}
         </div>
         <div className="actions">
-          <button onClick={() => void genDesc()} disabled={!!busy || !st?.configured}>
-            {busy === "desc" ? "生成中…" : "AI 生成描述"}
+          <button onClick={() => void genDesc(false)} disabled={!!busy || !st?.configured}>
+            {busy === "desc" ? "生成中…" : draft ? "重新生成" : "AI 生成描述"}
           </button>
+          {draft && (
+            <button
+              onClick={() => void genDesc(true)}
+              disabled={!!busy || !st?.configured}
+              title="跳过缓存再问一次——同一输入命中缓存会返回一模一样的文本"
+            >
+              跳过缓存再生成
+            </button>
+          )}
+        </div>
+        <div className="muted">
+          提示：先在「文档」页签建索引（README / --help），模型才有真材料，描述会准得多。
         </div>
         {draft && (
           <div className="draft">
@@ -150,6 +162,11 @@ export default function AiTab({
                 placeholder="2~4 句，写功能点、常见用法、注意事项（可留空）"
               />
             </label>
+            {draft.basis && (
+              <div className="muted">
+                依据：{draft.basis}
+              </div>
+            )}
             <div className="draftmeta">
               {draft.tags.map((t) => (
                 <span key={t} className="cfgtag">

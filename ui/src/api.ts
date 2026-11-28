@@ -135,6 +135,8 @@ export interface DescribeReply {
   desc: string;
   /** 完整说明（写入 desc_long），模型没给则为 null */
   desc_long: string | null;
+  /** 模型自述的依据（README / --help / 仅文件名…） */
+  basis: string | null;
   tags: string[];
   category: string | null;
   degraded: boolean;
@@ -311,7 +313,8 @@ export const api = {
 
   // ── AI（M4b）──
   aiState: () => invoke<AiState>("ai_state"),
-  aiDescribe: (toolId: number) => invoke<DescribeReply>("ai_describe", { toolId }),
+  aiDescribe: (toolId: number, refresh = false) =>
+    invoke<DescribeReply>("ai_describe", { toolId, refresh }),
   aiApplyDescription: (toolId: number, desc: string, descLong: string | null, tags: string[]) =>
     invoke<void>("ai_apply_description", { toolId, desc, descLong, tags }),
   aiAsk: (question: string, topK: number) =>

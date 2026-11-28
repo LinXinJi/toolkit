@@ -17,6 +17,8 @@ pub struct DescribeDraft {
     pub desc_long: Option<String>,
     pub tags: Vec<String>,
     pub category: Option<String>,
+    /// 模型自述的依据（展示给用户看"它凭什么这么说"）
+    pub basis: Option<String>,
     /// 是否来自解析失败的降级（只取了首行）
     pub degraded: bool,
 }
@@ -58,6 +60,11 @@ pub fn parse_describe(raw: &str) -> DescribeDraft {
                 .and_then(|c| c.as_str())
                 .map(|s| s.trim().to_string())
                 .filter(|s| !s.is_empty());
+            let basis = v
+                .get("basis")
+                .and_then(|c| c.as_str())
+                .map(|s| s.trim().to_string())
+                .filter(|s| !s.is_empty());
             if !desc.is_empty() {
                 // 原来这里 `take(60)` 会把长句**硬砍在中间**（还没有省略号），
                 // 用户看到的就是"描述不完整"。改成：短句上限 160，超了才截并加省略号；
@@ -80,6 +87,7 @@ pub fn parse_describe(raw: &str) -> DescribeDraft {
                     },
                     tags,
                     category,
+                    basis,
                     degraded: false,
                 };
             }
@@ -96,29 +104,54 @@ pub fn parse_describe(raw: &str) -> DescribeDraft {
         desc_long: None,
         tags: Vec::new(),
         category: None,
+        basis: None,
         degraded: true,
     }
 }
 
 /// 给一个工具生成描述草稿（含文档片段增强）
+/// 喂给模型的证据（除 Tool 自带字段之外的东西）
+#[derive(Debug, Clone, Default)]
+pub struct Evidence<'a> {
+    /// 安装来源，如 `scoop:7zip`
+    pub source: Option<&'a str>,
+    /// 同目录文件清单（目录以 / 结尾）
+    pub dir_listing: Option<&'a str>,
+    /// README / 手册摘录
+    pub readme: Option<&'a str>,
+    /// `<程序> --help` 输出（证据强度最高）
+    pub help: Option<&'a str>,
+}
+
 pub fn describe(
     store: &Store,
     cfg: &AiConfig,
     tool: &Tool,
-    doc_excerpt: Option<&str>,
+    ev: &Evidence<'_>,
+    refresh: bool,
 ) -> AiResult<DescribeDraft> {
     let path = tool.path.clone().unwrap_or_default();
-    let user = prompts::describe_user(
-        &tool.name,
-        &redact(&path),
-        tool.vendor.as_deref(),
-        tool.version.as_deref(),
-        tool.arch.as_deref(),
-        tool.subsystem.as_deref(),
-        tool.desc_short.as_deref(),
-        doc_excerpt,
-    );
-    let rep = chat(store, cfg, "describe", prompts::SYSTEM_DESCRIBE, &user)?;
+    let input = prompts::DescribeInput {
+        name: &tool.name,
+        path: &redact(&path),
+        vendor: tool.vendor.as_deref(),
+        version: tool.version.as_deref(),
+        arch: tool.arch.as_deref(),
+        subsystem: tool.subsystem.as_deref(),
+        // PE 里的文件描述是"作者自己写的定位"，比我们猜准得多
+        pe_desc: if tool.desc_src.as_deref() == Some("pe") {
+            tool.desc_short.as_deref()
+        } else {
+            None
+        },
+        source: ev.source,
+        existing_desc: tool.desc_short.as_deref(),
+        dir_listing: ev.dir_listing,
+        readme: ev.readme,
+        help: ev.help,
+    };
+    let user = prompts::describe_user(&input);
+    let rep = chat(store, cfg, "describe", prompts::SYSTEM_DESCRIBE, &user, refresh)?;
     Ok(parse_describe(&rep.text))
 }
 
@@ -129,7 +162,7 @@ pub fn nl_to_dsl(store: &Store, cfg: &AiConfig, query: &str) -> AiResult<(String
         .map(|k| k.as_str())
         .collect();
     let user = prompts::dsl_user(query, &kinds, &[]);
-    let rep = chat(store, cfg, "dsl", prompts::SYSTEM_DSL, &user)?;
+    let rep = chat(store, cfg, "dsl", prompts::SYSTEM_DSL, &user, false)?;
     let dsl = sanitize_dsl(&rep.text);
     if dsl.is_empty() {
         Ok((fallback_dsl(query), true))
@@ -198,7 +231,7 @@ pub fn ask(
         snippets.push((format!("{} · {}", h.tool_name, h.title), body));
     }
     let user = prompts::answer_user(question, &snippets);
-    let rep = chat(store, cfg, "ask", prompts::SYSTEM_ANSWER, &user)?;
+    let rep = chat(store, cfg, "ask", prompts::SYSTEM_ANSWER, &user, false)?;
     Ok(Answer {
         text: rep.text,
         citations: hits,

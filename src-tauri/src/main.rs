@@ -1132,6 +1132,8 @@ fn ai_state(app: State<App>) -> R<AiState> {
 struct DescribeReply {
     /// 一句话（写入 desc_short）
     desc: String,
+    /// 模型自述的依据
+    basis: Option<String>,
     /// 完整说明（写入 desc_long），模型没给则为 null
     desc_long: Option<String>,
     tags: Vec<String>,
@@ -1141,26 +1143,83 @@ struct DescribeReply {
 
 /// 生成描述草稿（只读，不写库）
 #[tauri::command]
-fn ai_describe(app: State<App>, tool_id: i64) -> R<DescribeReply> {
+fn ai_describe(app: State<App>, tool_id: i64, refresh: bool) -> R<DescribeReply> {
     let cfg = ai::load_config(&app.store).map_err(err)?;
     let tool = app
         .store
         .get(tool_id)
         .map_err(err)?
         .ok_or_else(|| format!("工具 #{tool_id} 不存在"))?;
-    let excerpt = app
+
+    // ── 收集证据：模型说的准不准，八成取决于喂了什么 ──
+    let docs = app.store.list_docs(Some(tool_id), 50).map_err(err)?;
+    let read_doc = |kind: &[&str]| -> Option<String> {
+        docs.iter()
+            .find(|d| kind.contains(&d.kind.as_str()))
+            .and_then(|d| app.store.read_doc_text(d.id))
+    };
+    // `--help` 是命令行工具最权威的功能清单；README 次之
+    let help = read_doc(&["help"]);
+    let readme = read_doc(&["readme", "manual"]);
+
+    // 安装来源（scoop/winget 包名本身就说明了这是什么）
+    let source = app
         .store
-        .list_docs(Some(tool_id), 20)
+        .list_sources(tool_id)
         .map_err(err)?
         .into_iter()
-        .find(|d| d.kind == "readme" || d.kind == "manual")
-        .and_then(|d| app.store.read_doc_text(d.id));
-    let draft = ai::tasks::describe(&app.store, &cfg, &tool, excerpt.as_deref()).map_err(err)?;
+        .next()
+        .map(|s| match s.reference.as_deref().filter(|r| !r.is_empty()) {
+            Some(r) => format!("{}:{}", s.channel, r),
+            None => s.channel,
+        });
+
+    // 同目录清单：能看出是 GUI 套件 / 解释器 / 带插件目录的软件
+    let dir_listing = tool
+        .path
+        .as_deref()
+        .map(std::path::Path::new)
+        .and_then(|p| p.parent())
+        .filter(|p| p.is_dir())
+        .and_then(|dir| {
+            let mut names: Vec<String> = std::fs::read_dir(dir)
+                .ok()?
+                .filter_map(|e| e.ok())
+                .filter_map(|e| {
+                    let name = e.file_name().to_string_lossy().to_string();
+                    if name.len() > 40 {
+                        return None;
+                    }
+                    Some(if e.path().is_dir() {
+                        format!("{name}/")
+                    } else {
+                        name
+                    })
+                })
+                .collect();
+            names.sort();
+            names.truncate(14);
+            if names.is_empty() {
+                None
+            } else {
+                Some(names.join("  "))
+            }
+        });
+
+    let ev = ai::tasks::Evidence {
+        source: source.as_deref(),
+        dir_listing: dir_listing.as_deref(),
+        readme: readme.as_deref(),
+        help: help.as_deref(),
+    };
+    let draft =
+        ai::tasks::describe(&app.store, &cfg, &tool, &ev, refresh).map_err(err)?;
     Ok(DescribeReply {
         desc: draft.desc_short,
         desc_long: draft.desc_long,
         tags: draft.tags,
         category: draft.category,
+        basis: draft.basis,
         degraded: draft.degraded,
     })
 }
