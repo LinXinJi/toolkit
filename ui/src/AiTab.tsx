@@ -76,6 +76,21 @@ export default function AiTab({
     }
   };
 
+  /** 先建文档索引（会抓一次 --help），再重新生成——补证据最快的一步 */
+  const indexThenGen = async () => {
+    setBusy("index");
+    setNotice("");
+    try {
+      const msg = await api.docIndexTool(toolId);
+      setNotice(`${msg}；正在用新证据重新生成…`);
+      await genDesc(true);
+    } catch (e) {
+      setNotice(`建索引失败：${String(e)}`);
+    } finally {
+      setBusy("");
+    }
+  };
+
   const ask = async () => {
     const q = question.trim();
     if (!q) return;
@@ -121,13 +136,22 @@ export default function AiTab({
             {busy === "desc" ? "生成中…" : draft ? "重新生成" : "AI 生成描述"}
           </button>
           {draft && (
-            <button
-              onClick={() => void genDesc(true)}
-              disabled={!!busy || !st?.configured}
-              title="跳过缓存再问一次——同一输入命中缓存会返回一模一样的文本"
-            >
-              跳过缓存再生成
-            </button>
+            <>
+              <button
+                onClick={() => void genDesc(true)}
+                disabled={!!busy || !st?.configured}
+                title="跳过缓存再问一次——同一输入命中缓存会返回一模一样的文本"
+              >
+                跳过缓存再生成
+              </button>
+              <button
+                onClick={() => void indexThenGen()}
+                disabled={!!busy || !st?.configured}
+                title="先建文档索引（会抓一次 --help），再用新证据重新生成"
+              >
+                {busy === "index" ? "建索引中…" : "先建文档索引再生成"}
+              </button>
+            </>
           )}
         </div>
         <div className="muted">

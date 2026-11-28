@@ -110,6 +110,85 @@ pub fn parse_describe(raw: &str) -> DescribeDraft {
 }
 
 /// 给一个工具生成描述草稿（含文档片段增强）
+/// 收集到的证据（自有字符串版本，便于调用方持有所有权）
+#[derive(Debug, Clone, Default)]
+pub struct EvidenceOwned {
+    pub source: Option<String>,
+    pub dir_listing: Option<String>,
+    pub readme: Option<String>,
+    pub help: Option<String>,
+}
+
+impl EvidenceOwned {
+    pub fn as_evidence(&self) -> Evidence<'_> {
+        Evidence {
+            source: self.source.as_deref(),
+            dir_listing: self.dir_listing.as_deref(),
+            readme: self.readme.as_deref(),
+            help: self.help.as_deref(),
+        }
+    }
+}
+
+/// 现场收集证据：文档索引里的 `--help` 与 README、安装来源、同目录清单。
+///
+/// 放这里而不是壳/CLI 里，是因为**两个前端必须喂同样的料**——否则同一台机器上
+/// GUI 生成得准、CLI 生成得虚，用户会以为模型抽风。
+pub fn collect_evidence(store: &Store, tool: &Tool) -> EvidenceOwned {
+    let mut ev = EvidenceOwned::default();
+    let tool_id = tool.id.unwrap_or(0);
+
+    if let Ok(docs) = store.list_docs(Some(tool_id), 50) {
+        let read = |kinds: &[&str]| -> Option<String> {
+            docs.iter()
+                .find(|d| kinds.contains(&d.kind.as_str()))
+                .and_then(|d| store.read_doc_text(d.id))
+        };
+        // `--help` 是命令行工具最权威的功能清单
+        ev.help = read(&["help"]);
+        ev.readme = read(&["readme", "manual"]);
+    }
+
+    if let Ok(sources) = store.list_sources(tool_id) {
+        ev.source = sources.into_iter().next().map(|s| {
+            match s.reference.as_deref().filter(|r| !r.is_empty()) {
+                Some(r) => format!("{}:{}", s.channel, r),
+                None => s.channel,
+            }
+        });
+    }
+
+    // 同目录前 14 项：能看出是 GUI 套件、带 runtime 的打包程序、还是纯命令行
+    ev.dir_listing = tool
+        .path
+        .as_deref()
+        .map(std::path::Path::new)
+        .and_then(|p| p.parent())
+        .filter(|p| p.is_dir())
+        .and_then(|dir| {
+            let mut names: Vec<String> = std::fs::read_dir(dir)
+                .ok()?
+                .filter_map(|e| e.ok())
+                .filter_map(|e| {
+                    let name = e.file_name().to_string_lossy().to_string();
+                    if name.len() > 40 {
+                        return None;
+                    }
+                    Some(if e.path().is_dir() {
+                        format!("{name}/")
+                    } else {
+                        name
+                    })
+                })
+                .collect();
+            names.sort();
+            names.truncate(14);
+            (!names.is_empty()).then(|| names.join("  "))
+        });
+
+    ev
+}
+
 /// 喂给模型的证据（除 Tool 自带字段之外的东西）
 #[derive(Debug, Clone, Default)]
 pub struct Evidence<'a> {
