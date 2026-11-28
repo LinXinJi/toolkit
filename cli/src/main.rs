@@ -1679,11 +1679,12 @@ fn ai_describe(
             ""
         };
         println!(
-            "{}  →  {}{}\n   详述：{}\n   标签：{}   分类：{}",
+            "{}  →  {}{}\n   详述：{}\n   依据：{}\n   标签：{}   分类：{}",
             truncate(&t.name, 28),
             draft.desc_short,
             flag,
             draft.desc_long.as_deref().unwrap_or("-"),
+            draft.basis.as_deref().unwrap_or("-"),
             if draft.tags.is_empty() {
                 "-".to_string()
             } else {

@@ -361,7 +361,8 @@ Esc 关面板 —— 没点「写入库」就什么都没写。
 | 2. 确认厂商/版本已识别 | 来自 PE 资源，扫描时自动填；`doctor` 之类的信息比文件名可信得多 |
 | 3. 再点「AI 生成描述」 | 现在会把 `--help`、README 摘录、安装来源（`scoop:7zip` 这类）、同目录清单一起喂进去 |
 | 4. 不满意点「跳过缓存再生成」 | 同一输入命中缓存会返回**完全相同**的文本；这个按钮强制跳缓存重新采样 |
-| 5. 看「依据：…」 | 模型要自述依据（README / --help / 仅文件名）；写"仅文件名"时说明它确实没材料，描述一定虚 |
+| 5. 选对模型 | `toolkit ai config --model deepseek-flash`（默认档，快且便宜）或 `deepseek-v4-pro`（更准、更慢）。可用模型以服务端 `/models` 为准 |
+| 6. 看「依据：…」 | 模型要自述依据（README / --help / 仅文件名）；写"仅文件名"时说明它确实没材料，描述一定虚 |
 
 提示词的证据优先级是写死的：`--help` > README > 厂商/来源/版本 > 目录清单 > 路径。
 所以"描述不准"的时候，多半是**前两项都没索引到**——先把文档补上，比反复点生成有用。
@@ -1019,6 +1020,14 @@ scoop/choco 目录特征 → `A`、msi ProductCode → `D`、官网 URL → `B`�
 ---
 
 ### `ai` — AI 辅助（只给建议，不执行）
+
+先确认 provider 上有哪些模型（`/models` 是唯一可信来源，别照抄别人的模型名）：
+
+```powershell
+toolkit ai config --model deepseek-flash     # 快、便宜，日常够用
+toolkit ai config --model deepseek-v4-pro    # 更准，适合批量补描述
+toolkit ai status                            # 看当前模型 / 今日用量 / 缓存条数
+```
 
 ```powershell
 .\toolkit.exe ai config --key sk-xxxx           # 默认 DeepSeek，走 OpenAI 兼容协议
