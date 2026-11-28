@@ -674,44 +674,119 @@ export default function App() {
         <div className="list" ref={listRef}>
           {hits.length === 0 ? (
             <div className="empty">
-              <span className="glyph">{kindFilter ? "◍" : "⌕"}</span>
               {kindFilter ? (
-                <>
-                  「{VIEW_LABEL[view]}」里没有「{KIND_LABEL[kindFilter]}」类型的条目。
-                  <br />
-                  点左栏「清除」去掉类型筛选，或换个视图。
-                </>
+                <div className="emptycard">
+                  <span className="glyph">◍</span>
+                  <h3>
+                    「{VIEW_LABEL[view]}」里没有{KIND_LABEL[kindFilter]}
+                  </h3>
+                  <p>当前视图叠了类型筛选，可能筛得太窄了。</p>
+                  <div className="emptyacts">
+                    <button onClick={() => setKindFilter(null)}>清除类型筛选</button>
+                    <button onClick={() => setView("confirmed")}>回到已收录</button>
+                  </div>
+                </div>
               ) : view === "rejected" ? (
-                <>
-                  还没有丢弃任何条目。
-                  <br />
-                  在「待确认」里点「丢弃」的会出现在这里（墓碑：重扫不会再冒出来，可恢复）。
-                </>
+                <div className="emptycard">
+                  <span className="glyph">⊘</span>
+                  <h3>还没有丢弃任何条目</h3>
+                  <p>
+                    在「待确认」里点「丢弃」的会出现在这里。它们是<b>墓碑</b>：记录保留、
+                    下次重扫不会再冒出来，随时可以恢复。
+                  </p>
+                  <div className="emptyacts">
+                    <button onClick={() => setView("pending")}>去待确认</button>
+                  </div>
+                </div>
               ) : view === "pending" ? (
-                <>
-                  没有待确认的草稿。
-                  <br />
-                  点「发现已装软件」或扫描一个目录，产出会先落到这里。
-                </>
+                <div className="emptycard">
+                  <span className="glyph">◔</span>
+                  <h3>没有待确认的草稿</h3>
+                  <p>扫描和发现产出的东西会先落到这里，等你逐条点头才进正式库。</p>
+                  <ul className="ways">
+                    <li>
+                      <b>发现已装软件</b>：注册表卸载表 + 开始菜单 + App 列表 + %PATH%
+                    </li>
+                    <li>
+                      <b>扫描目录</b>：在上方输入框填 <code>D:\Tools</code> 这类路径
+                    </li>
+                    <li>
+                      <b>手动导入</b>：把 exe / 自己写的脚本拖进窗口
+                    </li>
+                  </ul>
+                  <div className="emptyacts">
+                    <button
+                      className="primary"
+                      onClick={() => void startDiscover("all")}
+                      disabled={running}
+                    >
+                      发现已装软件
+                    </button>
+                    <button onClick={() => setImportOpen(true)}>手动导入</button>
+                  </div>
+                </div>
               ) : (
-                <>
-                  没有匹配的工具。
-                  {(env?.counts.pending ?? 0) > 0 && (
-                    <>
-                      <br />
-                      <span className="hint-inline">
-                        注意：还有 <b>{env?.counts.pending}</b> 条草稿未确认，草稿不参与搜索。
-                      </span>
-                      <br />
-                      <button className="link" onClick={() => { setView("pending"); setKindFilter(null); setQuery(""); }}>
-                        去待确认里看看
-                      </button>
-                    </>
+                <div className="emptycard">
+                  <span className="glyph">⌕</span>
+                  <h3>{query.trim() ? "没有匹配的工具" : "库里还没有工具"}</h3>
+                  {query.trim() ? (
+                    <p>
+                      没搜到「<b>{query.trim()}</b>」。草稿不参与搜索——刚扫进来的东西还在待确认里等你点头。
+                    </p>
+                  ) : (
+                    <p>先让 Toolkit 认识你的工具。三条路，随便挑一条：</p>
                   )}
-                  <br />
-                  点「发现已装软件」，或在上方填个目录扫描，或用{" "}
-                  <span className="mono">Ctrl+K</span> 换个词。
-                </>
+
+                  {(env?.counts.pending ?? 0) > 0 && (
+                    <div className="callout">
+                      <span className="callout-dot" />
+                      <div className="callout-body">
+                        <div>
+                          还有 <b>{env?.counts.pending}</b> 条草稿未确认
+                        </div>
+                        <div className="callout-sub">
+                          草稿不进搜索结果，确认后才会出现在「已收录」里
+                        </div>
+                      </div>
+                      <button
+                        className="primary"
+                        onClick={() => {
+                          setView("pending");
+                          setKindFilter(null);
+                          setQuery("");
+                        }}
+                      >
+                        去待确认
+                      </button>
+                    </div>
+                  )}
+
+                  <ul className="ways">
+                    <li>
+                      <b>发现已装软件</b>：注册表卸载表 + 开始菜单 + App 列表 + %PATH%
+                    </li>
+                    <li>
+                      <b>扫描目录</b>：在上方输入框填 <code>D:\Tools</code> 这类路径
+                    </li>
+                    <li>
+                      <b>手动导入</b>：把 exe / 自己写的脚本拖进窗口
+                    </li>
+                  </ul>
+
+                  <div className="emptyacts">
+                    <button
+                      className="primary"
+                      onClick={() => void startDiscover("all")}
+                      disabled={running}
+                    >
+                      发现已装软件
+                    </button>
+                    <button onClick={() => setImportOpen(true)}>手动导入</button>
+                    <span className="emptyhint">
+                      <kbd className="kbd">Ctrl K</kbd> 换个词继续搜
+                    </span>
+                  </div>
+                </div>
               )}
             </div>
           ) : (

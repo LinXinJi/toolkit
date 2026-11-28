@@ -1715,6 +1715,135 @@ button.cite:hover:not(:disabled) {
   min-width: 0;
 }
 
+/* ── 空状态卡片（列表区 / 筛选无结果）── */
+.emptycard {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+  width: min(560px, calc(100% - 48px));
+  margin: 0 auto;
+  padding: 26px 24px 22px;
+  border: 1px solid var(--line);
+  border-radius: var(--r-lg);
+  background: linear-gradient(180deg, var(--bg-1), var(--bg-panel));
+  text-align: center;
+}
+.emptycard .glyph {
+  font-size: 26px;
+  line-height: 1;
+  color: var(--fg-faint);
+  margin-bottom: 0;
+}
+.emptycard h3 {
+  margin: 0;
+  font-size: var(--fs-md);
+  font-weight: 700;
+  letter-spacing: -0.005em;
+  color: var(--fg);
+}
+.emptycard p {
+  margin: 0;
+  max-width: 44em;
+  color: var(--fg-dim);
+  font-size: var(--fs-sm);
+  line-height: 1.75;
+}
+.emptycard p b {
+  color: var(--fg);
+}
+.emptycard code {
+  font-family: var(--mono);
+  font-size: var(--fs-xs);
+  color: var(--accent-2);
+  background: rgba(110, 168, 254, 0.1);
+  border-radius: 4px;
+  padding: 1px 5px;
+}
+/* 三条"怎么进来"的路子：左对齐短列表，比一整段大白话好扫 */
+.ways {
+  margin: 2px 0;
+  padding: 0;
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  max-width: 46em;
+  text-align: left;
+}
+.ways li {
+  position: relative;
+  padding-left: 16px;
+  color: var(--fg-dim);
+  font-size: var(--fs-sm);
+  line-height: 1.7;
+}
+.ways li::before {
+  content: "";
+  position: absolute;
+  left: 2px;
+  top: 9px;
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: var(--accent);
+  opacity: 0.75;
+}
+.ways b {
+  color: var(--fg);
+  font-weight: 600;
+}
+.emptyacts {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  justify-content: center;
+  margin-top: 4px;
+}
+.emptyhint {
+  color: var(--fg-faint);
+  font-size: var(--fs-xs);
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+/* 「还有 N 条草稿未确认」的提示条 */
+.callout {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  padding: 10px 12px;
+  border: 1px solid rgba(231, 176, 75, 0.28);
+  background: rgba(231, 176, 75, 0.08);
+  border-radius: var(--r);
+  text-align: left;
+}
+.callout-dot {
+  flex: none;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--warn);
+  box-shadow: 0 0 0 3px rgba(231, 176, 75, 0.16);
+}
+.callout-body {
+  flex: 1;
+  min-width: 0;
+  font-size: var(--fs-sm);
+  color: #f0cd8b;
+}
+.callout-body b {
+  color: var(--warn);
+  font-variant-numeric: tabular-nums;
+}
+.callout-sub {
+  color: var(--fg-faint);
+  font-size: var(--fs-xs);
+  margin-top: 2px;
+}
+
 /* 尊重系统「减少动效」 */
 @media (prefers-reduced-motion: reduce) {
   *,
