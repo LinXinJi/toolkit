@@ -427,7 +427,7 @@ export default function App() {
   const virtualizer = useVirtualizer({
     count: hits.length,
     getScrollElement: () => listRef.current,
-    estimateSize: () => 30,
+    estimateSize: () => 34,
     overscan: 12,
   });
 
@@ -437,13 +437,20 @@ export default function App() {
   return (
     <div className="app">
       <div className="topbar">
-        <input
-          ref={searchRef}
-          className="search"
-          placeholder="搜索工具（支持 kind:cli、tag:dev、fav:1）…  Ctrl+K"
-          value={query}
-          onChange={(e) => setQuery(e.target.value)}
-        />
+        <span className="brand" title="Toolkit">
+          TK
+        </span>
+        <div className="search-wrap">
+          <span className="search-icon">⌕</span>
+          <input
+            ref={searchRef}
+            className="search"
+            placeholder="搜索工具（支持 kind:cli、tag:dev、fav:1）…"
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+          />
+          <kbd className="kbd">Ctrl K</kbd>
+        </div>
         <div className="chips">
           <span className="chip">
             已确认 <b>{env?.counts.confirmed ?? "–"}</b>
@@ -455,25 +462,33 @@ export default function App() {
             {env?.journal ?? "–"} · {humanBytes(env?.db_bytes ?? 0)}
           </span>
         </div>
-        <button
-          onClick={() => {
-            setView("pending");
-            setKindFilter(null);
-            setQuery("");
-          }}
-        >
-          审核队列
-        </button>
-        <button
-          onClick={() => setImportOpen((v) => !v)}
-          className={importOpen ? "primary" : undefined}
-          title="手动导入 exe / 脚本（拖文件进窗口也行）"
-        >
-          手动导入
-        </button>
-        <button onClick={() => void startDiscover("all")} disabled={running}>
-          发现已装软件
-        </button>
+        <div className="topbar-actions">
+          <button
+            onClick={() => {
+              setView("pending");
+              setKindFilter(null);
+              setQuery("");
+            }}
+            title="扫描/发现产出的草稿都在这里等点头"
+          >
+            审核队列
+          </button>
+          <button
+            onClick={() => setImportOpen((v) => !v)}
+            className={importOpen ? "primary" : undefined}
+            title="手动导入 exe / 脚本（拖文件进窗口也行）"
+          >
+            手动导入
+          </button>
+          <button
+            className="primary"
+            onClick={() => void startDiscover("all")}
+            disabled={running}
+            title="注册表 + 开始菜单 + App 列表 + %PATH%（结果进待确认）"
+          >
+            发现已装软件
+          </button>
+        </div>
       </div>
 
       <div className="scanbar">
@@ -620,6 +635,7 @@ export default function App() {
         <div className="list" ref={listRef}>
           {hits.length === 0 ? (
             <div className="empty">
+              <span className="glyph">{kindFilter ? "◍" : "⌕"}</span>
               {kindFilter ? (
                 <>
                   「{VIEW_LABEL[view]}」里没有「{KIND_LABEL[kindFilter]}」类型的条目。
@@ -684,7 +700,7 @@ export default function App() {
                       {h.name}
                     </span>
                     <span className="ver">{h.version ?? ""}</span>
-                    <span className="kind">{h.kind}</span>
+                    <span className={`kind k-${h.kind}`}>{h.kind}</span>
                   </div>
                 );
               })}
@@ -714,11 +730,26 @@ export default function App() {
               }}
             />
           ) : !detail ? (
-            <div className="empty">选择左侧条目查看详情</div>
+            <div className="empty">
+              <span className="glyph">▤</span>
+              选择左侧条目查看详情
+            </div>
           ) : (
             <>
-              <h2>{detail.name}</h2>
-              <div className="sub mono">{detail.path ?? "（无本地路径）"}</div>
+              <div className="detail-head">
+                {detail.id != null ? (
+                  <RowIcon id={detail.id} kind={detail.kind} />
+                ) : (
+                  <span className={`badge b-${detail.kind}`}>
+                    {KIND_LABEL[detail.kind].slice(0, 1)}
+                  </span>
+                )}
+                <div className="detail-title">
+                  <h2>{detail.name}</h2>
+                  <div className="sub mono">{detail.path ?? "（无本地路径）"}</div>
+                </div>
+                <span className="kind">{detail.kind}</span>
+              </div>
 
               <div className="tabs">
                 {(["info", "docs", "ai"] as const).map((t) => (

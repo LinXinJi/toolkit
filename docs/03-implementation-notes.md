@@ -760,3 +760,28 @@ cd ui; npm run build                     # tsc -b + vite 通过
 
 > 已知遗留（与本次无关）：`crates/store/tests/m0.rs::fts_is_updated_on_rename` 在 master 上就红，
 > 原因写在本文档"搜索质量修正"一节——LIKE 补查会命中 `path` 里的旧名，等拍板改断言或收窄 LIKE。
+
+---
+
+## GUI 视觉系统（深色）
+
+界面是键盘优先的索引器，不是展示页，所以视觉目标只有三条：**一眼分清层级、选中态明确、长时间看不累**。
+
+| 手段 | 做法 |
+| --- | --- |
+| 表面分层 | 4 档：`--bg`(0a0d12) → `--bg-panel`(0f141b) → `--bg-2`(18202a, hover) → `--bg-3`(1f2937, active) |
+| 细线 | `--line`(212b37) / `--line-soft`(18202a)，只用 1px，不做重边框 |
+| 强调色 | `--accent`(6ea8fe) **只**出现在：当前视图/选中行左缘、主按钮、进度条、焦点环 |
+| 类型区分 | 行内 `.kind` 胶囊按 kind 染色（cli 蓝 / script 绿 / shortcut 琥珀 / msix 紫 / url 青），文字与底色同色系 |
+| 文字三级 | `--fg` / `--fg-dim` / `--fg-faint`，全部实测对比度 ≥ 4.5:1（fg-faint 从 64717f 提到 808d9d 就是为了这个） |
+| 焦点 | `:focus-visible` 统一 2px 环；鼠标点击不闪 |
+| 动效 | 120ms 过渡 + `prefers-reduced-motion` 全部关掉 |
+
+对比度实测（`node` 现算 WCAG 比值）：正文 15.8、次要 7.0、最弱 5.5、主按钮文字 5.3、cmd 面板 11.5。
+
+**两个容易踩的耦合**：
+
+1. 列表行高由 `.row { height }` 决定，**同时**必须改 `useVirtualizer({ estimateSize })`——两边不一致就会出现行重叠/空隙。
+2. `.tabs` 改成分段控件（pill）后，`ImportPanel` 的 `.import-head` 里要显式 `flex: none`，否则会被拉满整行。
+
+> 想预览调整效果：`scripts\gui.ps1`（Vite 热更新），改 `ui/src/styles.css` 即时生效。
