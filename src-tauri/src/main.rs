@@ -29,6 +29,30 @@ struct App {
 
 type R<T> = Result<T, String>;
 
+/// 原生消息框（只在 debug 构建里用得到）。直接 FFI 调 user32，
+/// 不引额外依赖——和 platform::registry 里的 kernel32 声明同一个路子。
+#[cfg(debug_assertions)]
+fn debug_message_box(title: &str, body: &str) {
+    use std::os::windows::ffi::OsStrExt;
+    fn wide(s: &str) -> Vec<u16> {
+        std::ffi::OsStr::new(s)
+            .encode_wide()
+            .chain(std::iter::once(0))
+            .collect()
+    }
+    #[link(name = "user32")]
+    extern "system" {
+        fn MessageBoxW(hwnd: *mut std::ffi::c_void, text: *const u16, caption: *const u16, ty: u32)
+            -> i32;
+    }
+    let t = wide(body);
+    let c = wide(title);
+    // MB_OK | MB_ICONWARNING | MB_SETFOREGROUND
+    unsafe {
+        MessageBoxW(std::ptr::null_mut(), t.as_ptr(), c.as_ptr(), 0x0000_0000 | 0x30 | 0x10000);
+    }
+}
+
 fn err<E: std::fmt::Display>(e: E) -> String {
     e.to_string()
 }
@@ -1303,19 +1327,19 @@ fn to_summary(t: Tool) -> ToolSummary {
 
 fn main() {
     // debug 构建加载的是 devUrl（Vite 开发服务器）。如果它没起，WebView 只会给你一张
-    // "无法访问此页面"的错误页，看起来像程序坏了。这里提前探测并在控制台说清楚，
-    // 直接退出而不是开一个白窗。
+    // "无法访问此页面"的错误页，看起来像程序坏了。
+    //
+    // 这里提前探测 1420：不通就**弹一个原生对话框**说明原因再退出。
+    // 为什么是 MessageBox 而不是 eprintln：用户多半是双击 exe 启动的，
+    // 控制台要么看不到要么一闪而过，错误信息必须能停在眼前。
     #[cfg(debug_assertions)]
     {
         use std::net::{SocketAddr, TcpStream};
         let addr: SocketAddr = ([127, 0, 0, 1], 1420).into();
         if TcpStream::connect_timeout(&addr, std::time::Duration::from_millis(400)).is_err() {
-            eprintln!("──────────────────────────────────────────────────────────────");
-            eprintln!("这是 debug 构建，界面来自 Vite 开发服务器 http://127.0.0.1:1420");
-            eprintln!("但它没有在运行，所以窗口会是一张「无法访问此页面」。两种做法：");
-            eprintln!("  1) 用脚本：powershell -ExecutionPolicy Bypass -File scripts\\gui.ps1（会替你起 Vite）");
-            eprintln!("  2) 用发布版：D:\\Toolkit\\toolkit-gui.exe（前端已内嵌，不需要 Vite）");
-            eprintln!("──────────────────────────────────────────────────────────────");
+            let msg = "这是开发构建（target\\debug），界面来自 Vite 开发服务器 http://127.0.0.1:1420，\n但它没有在运行，所以窗口只会是一张「无法访问此页面」。\n\n两种做法：\n\n1) 用脚本启动（会替你起 Vite）：\n   powershell -ExecutionPolicy Bypass -File scripts\\gui.ps1\n\n2) 直接用发布版（前端已内嵌，不需要 Vite）：\n   D:\\Toolkit\\toolkit-gui.exe";
+            eprintln!("{msg}");
+            debug_message_box("Toolkit 开发构建缺少 Vite", msg);
             std::process::exit(1);
         }
     }
