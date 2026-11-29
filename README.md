@@ -3,8 +3,8 @@
 可移植 · 高性能 · AI 辅助的本机工具索引工具箱。
 用 SQLite 管理本机所有工具（路径 / 版本 / 描述 / 文档），并支持换机还原。
 
-> **下载 v0.1.0**：[toolkit-0.1.0-win64-portable.zip](https://github.com/LinXinJi/toolkit/raw/v0.1.0/packages/toolkit-0.1.0-win64-portable.zip)
-> （解压即用；校验和见 [packages/SHA256SUMS.txt](packages/SHA256SUMS.txt)，说明见 [发布说明](docs/release-notes-v0.1.0.md)。
+> **下载 v0.2.0**：[toolkit-0.2.0-win64-portable.zip](https://github.com/LinXinJi/toolkit/raw/v0.2.0/packages/toolkit-0.2.0-win64-portable.zip)
+> （解压即用；校验和见 [packages/SHA256SUMS.txt](packages/SHA256SUMS.txt)，说明见 [发布说明](docs/release-notes-v0.2.0.md)。
 > 部署/更新/重置步骤见 [docs/06 §2](docs/06-tutorial.md#2-安装与部署)）
 
 - 方案：[docs/01-plan.md](docs/01-plan.md)

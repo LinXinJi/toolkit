@@ -17,9 +17,9 @@ toolkit-store = { path = "../crates/store" }
 serde_json = "1.0.154"
 tracing = "0.1.44"
 tracing-subscriber = { version = "0.3.23", features = ["env-filter", "fmt"] }
-toolkit-discover = { version = "0.1.0", path = "../crates/discover" }
-toolkit-config = { version = "0.1.0", path = "../crates/config" }
-toolkit-probe = { version = "0.1.0", path = "../crates/probe" }
-toolkit-launch = { version = "0.1.0", path = "../crates/launch" }
-toolkit-install = { version = "0.1.0", path = "../crates/install" }
-toolkit-ai = { version = "0.1.0", path = "../crates/ai" }
+toolkit-discover = { path = "../crates/discover" }
+toolkit-config = { path = "../crates/config" }
+toolkit-probe = { path = "../crates/probe" }
+toolkit-launch = { path = "../crates/launch" }
+toolkit-install = { path = "../crates/install" }
+toolkit-ai = { path = "../crates/ai" }

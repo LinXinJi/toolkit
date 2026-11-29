@@ -18,4 +18,4 @@ toolkit-manual = { path = "../crates/manual" }
 toolkit-config = { path = "../crates/config" }
 toolkit-discover = { path = "../crates/discover" }
 toolkit-launch = { path = "../crates/launch" }
-toolkit-ai = { version = "0.1.0", path = "../crates/ai" }
+toolkit-ai = { path = "../crates/ai" }
