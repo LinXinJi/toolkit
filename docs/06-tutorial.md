@@ -1218,8 +1218,14 @@ powershell -ExecutionPolicy Bypass -File scripts\gui.ps1
 `toolkit-gui.exe` 还在运行、锁住了 `target\debug\toolkit-gui.exe`。关掉那个窗口再跑；
 `scripts\gui.ps1` 会自动清理残留进程。
 
-**如果你看到「拒绝连接」**（在窗口里）：这是 Tauri 的 debug 构建在连 `http://127.0.0.1:1420`
-（Vite 开发服务器）而它没起来。三种解法：
+**如果你看到「拒绝连接 / 无法访问此页面」**（在窗口里）：这是 Tauri 的 debug 构建在连
+`http://127.0.0.1:1420`（Vite 开发服务器）而它没起来。**发布版（`D:\Toolkit\toolkit-gui.exe`）
+前端是内嵌的，永远不会出现这个错**——遇到它说明你跑的是 `target\debug` 里那个。
+
+> 现在 debug 构建启动时会先探测 1420：不通就在控制台打印原因并直接退出，
+> 不再给你一张白窗。看到那段提示就按它说的做。
+
+三种解法：
 
 | 做法 | 命令 | 说明 |
 |---|---|---|

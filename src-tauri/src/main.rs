@@ -1302,6 +1302,24 @@ fn to_summary(t: Tool) -> ToolSummary {
 }
 
 fn main() {
+    // debug 构建加载的是 devUrl（Vite 开发服务器）。如果它没起，WebView 只会给你一张
+    // "无法访问此页面"的错误页，看起来像程序坏了。这里提前探测并在控制台说清楚，
+    // 直接退出而不是开一个白窗。
+    #[cfg(debug_assertions)]
+    {
+        use std::net::{SocketAddr, TcpStream};
+        let addr: SocketAddr = ([127, 0, 0, 1], 1420).into();
+        if TcpStream::connect_timeout(&addr, std::time::Duration::from_millis(400)).is_err() {
+            eprintln!("──────────────────────────────────────────────────────────────");
+            eprintln!("这是 debug 构建，界面来自 Vite 开发服务器 http://127.0.0.1:1420");
+            eprintln!("但它没有在运行，所以窗口会是一张「无法访问此页面」。两种做法：");
+            eprintln!("  1) 用脚本：powershell -ExecutionPolicy Bypass -File scripts\\gui.ps1（会替你起 Vite）");
+            eprintln!("  2) 用发布版：D:\\Toolkit\\toolkit-gui.exe（前端已内嵌，不需要 Vite）");
+            eprintln!("──────────────────────────────────────────────────────────────");
+            std::process::exit(1);
+        }
+    }
+
     let data = DataDir::resolve(&exe_dir(), &[]);
     let store = match Store::open(&data) {
         Ok(s) => s,

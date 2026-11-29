@@ -53,7 +53,7 @@ powershell -ExecutionPolicy Bypass -File scripts\gui.ps1 -Release
 
 | 构建类型 | 前端来源 | 需要 Vite 吗 |
 |---|---|---|
-| `cargo run -p toolkit-gui`（debug） | `devUrl` → `http://127.0.0.1:1420` | **需要**：另一终端先跑 `npm --prefix ui run dev` |
+| `cargo run -p toolkit-gui`（debug） | `devUrl` → `http://127.0.0.1:1420` | **需要**：另一终端先跑 `npm --prefix ui run dev`（没起时程序会在控制台说明原因并退出，不再给你白窗） |
 | `cargo run --release -p toolkit-gui` | `ui/dist` 静态文件 | 不需要 |
 
 > ⚠️ **两种"拒绝"含义完全不同，别混**：
