@@ -1,1 +1,1 @@
-ccd9b4d3b16397bb0dffb8545388a1c92921ff6762df8feb27608daf6ca7295b  toolkit-0.2.1-win64-portable.zip
+95eb8a3f74390d204a220045f2d6ef71a532ff5e44e01bbd15221fa0de919e66  toolkit-0.2.2-win64-portable.zip

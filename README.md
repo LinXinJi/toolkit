@@ -3,8 +3,9 @@
 可移植 · 高性能 · AI 辅助的本机工具索引工具箱。
 用 SQLite 管理本机所有工具（路径 / 版本 / 描述 / 文档），并支持换机还原。
 
-> **下载 v0.2.1**：[toolkit-0.2.1-win64-portable.zip](https://github.com/LinXinJi/toolkit/raw/v0.2.1/packages/toolkit-0.2.1-win64-portable.zip)
-> （解压即用；校验和见 [packages/SHA256SUMS.txt](packages/SHA256SUMS.txt)，说明见 [发布说明](docs/release-notes-v0.2.1.md)。
+> **下载 v0.2.2**：[toolkit-0.2.2-win64-portable.zip](https://github.com/LinXinJi/toolkit/raw/v0.2.2/packages/toolkit-0.2.2-win64-portable.zip)
+> （解压即用；校验和见 [packages/SHA256SUMS.txt](packages/SHA256SUMS.txt)，说明见 [发布说明](docs/release-notes-v0.2.2.md)。
+> ⚠️ v0.2.0/v0.2.1 的包是 dev 模式构建，会去连 Vite —— 请用 0.2.2 及以上）
 > 部署/更新/重置步骤见 [docs/06 §2](docs/06-tutorial.md#2-安装与部署)）
 
 - 方案：[docs/01-plan.md](docs/01-plan.md)
@@ -159,6 +160,10 @@ data/
 ```powershell
 powershell -ExecutionPolicy Bypass -File scripts\build-release.ps1
 ```
+
+> ⚠️ 发布构建**必须**带 `--features custom-protocol`（脚本已处理）。Tauri 2 用这个特性区分
+> dev/prod：缺了它即使 `--release` 也处于 dev 模式，WebView 会去连 `devUrl`（1420），
+> 在别人机器上就是一张"无法访问此页面"。
 
 产出 `dist\toolkit-<版本>-win64-portable.zip`（5.1 MB，含 CLI 5.0 MB + GUI 7.0 MB + 文档 + 便携标记）
 与 `dist\SHA256SUMS.txt`。解压即用；GUI 依赖系统 WebView2（Win10 1903+/Win11 自带）。

@@ -29,8 +29,10 @@ try {
         npm --prefix ui run build
         if ($LASTEXITCODE -ne 0) { throw '前端构建失败' }
 
-        Write-Host '[2/3] 编译 release…' -ForegroundColor Cyan
-        cargo build --release
+        Write-Host '[2/3] 编译 release（必须带 custom-protocol，否则打出来的是 dev 模式，会去连 Vite）…' -ForegroundColor Cyan
+        # --features custom-protocol 是 Tauri 2 的「发布模式」开关：
+        # 没有它 tauri::is_dev() 返回 true，WebView 会去加载 devUrl 而不是内嵌资源。
+        cargo build --release --features custom-protocol
         if ($LASTEXITCODE -ne 0) { throw 'cargo build 失败' }
     }
 

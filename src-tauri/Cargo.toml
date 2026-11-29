@@ -7,6 +7,13 @@ rust-version.workspace = true
 [build-dependencies]
 tauri-build = { version = "2", features = [] }
 
+[features]
+# Tauri 2 用这个特性区分「开发模式」和「发布模式」：
+#   tauri::is_dev() = !cfg!(feature = "custom-protocol")
+# 缺少它时，**即使 --release 构建** 也会去加载 devUrl（127.0.0.1:1420），
+# 于是用户看到「无法访问此页面 / 无法连接」。发布构建必须带上它。
+custom-protocol = ["tauri/custom-protocol"]
+
 [dependencies]
 tauri = { version = "2", features = [] }
 serde = { version = "1.0.229", features = ["derive"] }
