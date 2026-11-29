@@ -483,6 +483,23 @@ export default function App() {
     overscan: 12,
   });
 
+  /** 当前视图里到底有没有条目（不受搜索词/类型筛选影响） */
+  const viewTotal =
+    view === "pending"
+      ? env?.counts.pending
+      : view === "rejected"
+        ? env?.counts.rejected
+        : view === "fav"
+          ? env?.counts.favorites
+          : env?.counts.confirmed;
+  const filtersOn = Boolean(query.trim()) || kindFilter != null;
+  /** 视图里明明有条目，但被搜索词/类型筛掉了 —— 空列表时必须说清楚 */
+  const hiddenByFilter = filtersOn && (viewTotal ?? 0) > 0;
+  const clearFilters = () => {
+    setQuery("");
+    setKindFilter(null);
+  };
+
   const statusLine =
     notice || (running ? "正在后台扫描，进度见上方…" : "Ctrl+K 搜索 · ↑↓ 选择 · Enter 预览命令 · Ctrl+Enter 执行");
 
@@ -558,6 +575,34 @@ export default function App() {
           开始扫描
         </button>
       </div>
+
+      {filtersOn && (
+        <div className="filterbar">
+          <span className="filterbar-label">当前筛选</span>
+          {query.trim() && (
+            <button className="fchip" onClick={() => setQuery("")} title="清除搜索词">
+              搜索：{query.trim()}
+              <span className="fchip-x">✕</span>
+            </button>
+          )}
+          {kindFilter && (
+            <button
+              className="fchip"
+              onClick={() => setKindFilter(null)}
+              title="清除类型筛选"
+            >
+              类型：{KIND_LABEL[kindFilter]}
+              <span className="fchip-x">✕</span>
+            </button>
+          )}
+          <span className="filterbar-note">
+            左栏的数字是全库统计，不随筛选变化
+          </span>
+          <button className="link" onClick={clearFilters}>
+            清除全部
+          </button>
+        </div>
+      )}
 
       {(running || stages.length > 0) && (
         <div className="progress">
@@ -703,6 +748,32 @@ export default function App() {
                   <div className="emptyacts">
                     <button onClick={() => setKindFilter(null)}>清除类型筛选</button>
                     <button onClick={() => setView("confirmed")}>回到已收录</button>
+                  </div>
+                </div>
+              ) : hiddenByFilter ? (
+                <div className="emptycard">
+                  <span className="glyph">⛃</span>
+                  <h3>
+                    「{VIEW_LABEL[view]}」里有 {viewTotal} 条，但当前筛选一条都不剩
+                  </h3>
+                  <p>
+                    左栏的数字是全库统计，而列表同时套了筛选条件：
+                    {query.trim() ? `搜索词「${query.trim()}」` : ""}
+                    {query.trim() && kindFilter ? " + " : ""}
+                    {kindFilter ? `类型「${KIND_LABEL[kindFilter]}」` : ""}。
+                  </p>
+                  <div className="emptyacts">
+                    <button className="primary" onClick={clearFilters}>
+                      清除筛选
+                    </button>
+                    <button
+                      onClick={() => {
+                        setView("pending");
+                        clearFilters();
+                      }}
+                    >
+                      去待确认
+                    </button>
                   </div>
                 </div>
               ) : view === "rejected" ? (

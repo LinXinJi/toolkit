@@ -1877,6 +1877,64 @@ button.cite:hover:not(:disabled) {
   margin-right: 5px;
 }
 
+/* ── 筛选条：搜索词/类型一旦生效就显形 ── */
+.filterbar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 14px;
+  background: rgba(110, 168, 254, 0.05);
+  border-bottom: 1px solid var(--line);
+  font-size: var(--fs-xs);
+  color: var(--fg-faint);
+  overflow: hidden;
+}
+.filterbar-label {
+  color: var(--fg-dim);
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  flex: none;
+}
+.fchip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: rgba(110, 168, 254, 0.12);
+  border: 1px solid rgba(110, 168, 254, 0.3);
+  color: var(--accent-2);
+  font-size: var(--fs-xs);
+  font-family: var(--mono);
+  max-width: 320px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  flex: none;
+}
+.fchip:hover:not(:disabled) {
+  background: rgba(110, 168, 254, 0.2);
+  border-color: var(--accent);
+}
+.fchip-x {
+  color: var(--fg-faint);
+  font-size: 10px;
+}
+.fchip:hover .fchip-x {
+  color: var(--fg);
+}
+.filterbar-note {
+  color: var(--fg-faint);
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.filterbar button.link {
+  flex: none;
+}
+
 /* 尊重系统「减少动效」 */
 @media (prefers-reduced-motion: reduce) {
   *,
